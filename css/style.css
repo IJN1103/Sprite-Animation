@@ -296,7 +296,7 @@ label.check { color: var(--text); }
 .dlg-body { padding: 22px; }
 .rn-intro { margin: 0 0 6px; line-height: 1.6; }
 .rn-format { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
-.rn-warn-line { color: var(--danger); font-size: 12.5px; margin: 0 0 8px; }
+.rn-warn-line { color: #8a5a00; background: #fff8e6; border-radius: 8px; padding: 6px 10px; line-height: 1.6; font-size: 12.5px; margin: 0 0 8px; }
 .rn-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; background: #f5f8fe;
   border: 1px solid #dbe6fa; border-radius: 10px; margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
 .rn-bulk input[type=text] { width: 130px; }

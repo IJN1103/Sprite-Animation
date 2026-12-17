@@ -281,6 +281,31 @@
 
   // ── 파일 읽기 / 자동 분류 ───────────────────────────────
   const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  // 픽셀 내용 지문: 크기 + 두 가지 해시 (파일 형식·이름이 달라도 그림이 같으면 같은 값)
+  const hashCanvas = document.createElement('canvas');
+  function pixelHash(im) {
+    const w = im.naturalWidth, h = im.naturalHeight;
+    hashCanvas.width = w; hashCanvas.height = h;
+    const c = hashCanvas.getContext('2d', { willReadFrequently: true });
+    c.clearRect(0, 0, w, h);
+    c.drawImage(im, 0, 0);
+    const d = c.getImageData(0, 0, w, h).data;
+    let h1 = 0x811c9dc5, h2 = 5381;
+    for (let i = 0; i < d.length; i += 4) {
+      // 완전 투명 픽셀은 색값을 무시 (저장 프로그램마다 다를 수 있음)
+      const a = d[i + 3];
+      const v = a === 0 ? 0 : ((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | a) >>> 0;
+      h1 = Math.imul(h1 ^ v, 16777619) >>> 0;
+      h2 = (Math.imul(h2, 33) + v) >>> 0;
+    }
+    return `${w}x${h}:${h1.toString(36)}.${h2.toString(36)}`;
+  }
+  function hashOfId(id) {
+    const rec = P.images[id];
+    if (!rec) return '';
+    if (!rec.hash) { const im = getImg(id); if (im) rec.hash = pixelHash(im); }
+    return rec.hash || '';
+  }
   async function readImages(fileList) {
     const files = [...fileList].filter(f => /^image\//.test(f.type) || /\.(png|gif|webp|bmp|jpe?g)$/i.test(f.name));
     files.sort((a, b) => natural(a.name, b.name));
@@ -297,12 +322,12 @@
       try { await im.decode(); } catch (e) { continue; }
       const id = 'img_' + uid();
       imgCache.set(id, im);
-      out.push({ id, name: f.name, data, w: im.naturalWidth, h: im.naturalHeight });
+      out.push({ id, name: f.name, orig: f.name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im) });
     }
     return out;
   }
   function registerImages(recs) {
-    for (const r of recs) P.images[r.id] = { name: r.name, data: r.data, w: r.w, h: r.h };
+    for (const r of recs) P.images[r.id] = { name: r.name, orig: r.orig || r.name, data: r.data, w: r.w, h: r.h, hash: r.hash };
     if (P.canvas.auto && recs.length) {
       P.canvas.w = Math.max(...recs.map(r => r.w));
       P.canvas.h = Math.max(...recs.map(r => r.h));
@@ -401,7 +426,7 @@
   }
 
   /** 양식에 맞는 파일 배치. items: [{ rec, part, dir, variant, anim, animNum }] */
-  function placeFiles(items) {
+  function placeFiles(items, dupCount = 0) {
     const created = [], newStates = [], newVariants = [], partsTouched = new Set(), stateCount = {};
     let replaced = 0;
     mutate(() => {
@@ -463,19 +488,61 @@
     if (newVariants.length) msg += ` · 새 모양: ${newVariants.join(', ')}`;
     if (newStates.length) msg += ` · 새 애니메이션: ${newStates.join(', ')}`;
     if (replaced) msg += ` · 기존 ${replaced}장 교체`;
+    if (dupCount) msg += ` · 중복 이미지 ${dupCount}장은 무시`;
     toast(msg, 5000);
+  }
+
+  /** 들어갈 칸(파츠·모양·애니·방향)에 이미 있는 이미지들의 지문 */
+  function slotHashes(it) {
+    const part = P.parts.find(p => nfc(p.name).toLowerCase() === nfc(it.part).toLowerCase());
+    const st = findStateByName(it.anim);
+    const v = part && variantOf(part, it.variant);
+    const arr = v && st && v.frames[st.id] && v.frames[st.id][it.dir];
+    return new Set((arr || []).map(hashOfId));
+  }
+  /** 이미 넣은 적 있는 같은 원본 파일(이름+그림)인지 — 양식 오류로 이름을 바꿔 넣었던 파일 재업로드 대비 */
+  function seenOriginal(rec) {
+    const name = nfc(rec.name).toLowerCase();
+    for (const p of P.parts) {
+      let found = false;
+      forEachId(p, id => {
+        const im = P.images[id];
+        if (!found && im && nfc(im.orig || im.name).toLowerCase() === name && hashOfId(id) === rec.hash) found = true;
+      });
+      if (found) return true;
+    }
+    return false;
+  }
+  /** 이미 같은 그림이 들어 있는 항목을 걸러냄 → [남길 항목들, 무시한 이름들] */
+  function dropSlotDuplicates(items) {
+    const keep = [], dup = [];
+    for (const it of items) (slotHashes(it).has(it.rec.hash) ? dup : keep).push(it);
+    return [keep, dup.map(it => it.rec.orig || it.rec.name)];
   }
 
   async function bulkAdd(fileList) {
     const all = [...fileList];
-    const recs = await readImages(all);
-    const notImages = all.filter(f => !recs.some(r => r.name === f.name)).map(f => f.name);
-    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
+    const read = await readImages(all);
+    const notImages = all.filter(f => !read.some(r => r.orig === f.name)).map(f => f.name);
+    if (!read.length) { toast('이미지 파일이 없어요'); return; }
+    await waitImages();
+    const dupes = [];
+    // 한 번에 올린 파일 중 이름과 그림이 완전히 같은 것
+    const seen = new Set();
+    const recs = read.filter(r => {
+      const k = nfc(r.name).toLowerCase() + '|' + r.hash;
+      if (seen.has(k)) { dupes.push(r.name); return false; }
+      seen.add(k);
+      return true;
+    });
     let good = [];
     const bad = [];
     for (const rec of recs) {
       const r = parseName(rec.name);
-      if (r.ok) good.push({ rec, ...r });
+      if (r.ok) {
+        if (slotHashes(r).has(rec.hash)) dupes.push(rec.name);
+        else good.push({ rec, ...r });
+      } else if (seenOriginal(rec)) dupes.push(rec.name);
       else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
     }
     const probs = groupProblems(good);
@@ -485,8 +552,9 @@
       });
       good = good.filter((g, i) => !probs.has(i));
     }
-    if (good.length) placeFiles(good);
-    if (bad.length) openRenameDialog(bad, good.length, notImages);
+    if (good.length) placeFiles(good, dupes.length);
+    if (bad.length) openRenameDialog(bad, good.length, notImages, dupes);
+    else if (!good.length && dupes.length) toast(`모두 이미 들어 있는 이미지라 무시했어요 (${dupes.length}장)`, 4000);
     else if (notImages.length) toast(`이미지가 아닌 파일 ${notImages.length}개는 건너뛰었어요`, 4000);
   }
 
@@ -530,7 +598,7 @@
   function existingNames() {
     return new Set(allFrames().map(f => f.name.toLowerCase()).filter(Boolean));
   }
-  function openRenameDialog(bad, placedCount, notImages) {
+  function openRenameDialog(bad, placedCount, notImages, dupes = []) {
     renameRows = bad;
     // 추측한 이름이 이미 있는 프레임이나 다른 줄과 겹치면 애니 넘버를 다음 번호로
     const taken = existingNames();
@@ -543,8 +611,11 @@
     $('#rnTitle').textContent = `양식에 맞지 않는 파일 ${bad.length}개`;
     $('#rnIntro').innerHTML = (placedCount ? `양식에 맞는 <b>${placedCount}장</b>은 넣었어요. ` : '') +
       `아래 파일은 <b>${esc(FORMAT_TEXT)}</b> 양식이 아니라서 <b>넣지 않았어요</b>. 어떻게 이름을 바꿀지 정하면 그 이름으로 넣어 드려요.`;
-    $('#rnNotImages').hidden = !notImages.length;
-    $('#rnNotImages').textContent = notImages.length ? `이미지가 아니라 제외: ${notImages.join(', ')}` : '';
+    const extra = [];
+    if (dupes.length) extra.push(`이미 들어 있는 이미지라 무시한 중복 ${dupes.length}장: ${dupes.slice(0, 6).join(', ')}${dupes.length > 6 ? ' 외' : ''}`);
+    if (notImages.length) extra.push(`이미지가 아니라 제외: ${notImages.join(', ')}`);
+    $('#rnNotImages').hidden = !extra.length;
+    $('#rnNotImages').innerHTML = extra.map(esc).join('<br>');
     $('#rnParts').innerHTML = [...new Set([...P.parts.map(p => p.name), ...PRESETS])].map(n => `<option value="${esc(n)}">`).join('');
     $('#rnAnims').innerHTML = P.states.map(s => `<option value="${esc(s.name)}">`).join('');
     renderRenameRows();
@@ -679,11 +750,13 @@
   });
   $('#rnSkip').addEventListener('click', () => { renameDlg.close(); toast(`${renameRows.length}개 파일은 넣지 않았어요`); renameRows = []; });
   $('#rnGo').addEventListener('click', () => {
-    const items = readyRows().map(({ r, s }) => { r.rec.name = s.newName; return { rec: r.rec, ...s.item }; });
-    if (!items.length) return;
+    const all = readyRows().map(({ r, s }) => { r.rec.name = s.newName; return { rec: r.rec, ...s.item }; });
+    if (!all.length) return;
     renameDlg.close();
     renameRows = [];
-    placeFiles(items);
+    const [items, dup] = dropSlotDuplicates(all);
+    if (items.length) placeFiles(items, dup.length);
+    else toast(`고른 칸에 이미 같은 이미지가 있어 모두 무시했어요 (${dup.length}장)`, 4000);
   });
   $('#rnZip').addEventListener('click', () => {
     const files = readyRows().map(({ r, s }) => {
