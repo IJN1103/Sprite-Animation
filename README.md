@@ -4,7 +4,7 @@
 
 ## 🌐 Sprite Parts Studio (웹)
 
-**바로 사용:** https://ijn1103.github.io/sprite-animation/ (GitHub Pages 활성화 후)
+**바로 사용:** https://ijn1103.github.io/Sprite-Animation/
 
 설치 없이 브라우저에서 바로 쓰는 파츠 합성 · 애니메이션 확인 도구입니다.
 
