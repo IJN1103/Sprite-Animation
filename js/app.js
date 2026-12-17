@@ -44,6 +44,7 @@
       version: 1, name: '새 캐릭터',
       canvas: { w: 32, h: 32, auto: true },
       states: [
+        { id: 'base', name: '기본', fps: 1, loop: false, key: '', builtin: true, still: true },
         { id: 'idle', name: '아이들', fps: 4, loop: true, key: '', builtin: true },
         { id: 'walk', name: '걷기', fps: 8, loop: true, key: '', builtin: true }
       ],
@@ -58,6 +59,9 @@
   const getState = id => P.states.find(s => s.id === id) || P.states[0];
   const getPart = id => P.parts.find(p => p.id === id) || null;
   const selPart = () => getPart(ui.partId);
+  // '기본' = 애니메이션이 아닌 정지 최종본 (파일명에 애니메이션 이름·넘버가 없는 파일)
+  const BASE_STATE = () => ({ id: 'base', name: '기본', fps: 1, loop: false, key: '', builtin: true, still: true });
+  const isStill = sid => sid === 'base';
   // 파츠 = 모양(파츠 넘버)별 변형들의 묶음. 화면에는 선택된 모양(active)이 합성됨
   function variantOf(part, num, create) {
     let v = part.variants.find(x => x.num === num);
@@ -115,7 +119,7 @@
       const o = dir === 'left' ? 'right' : 'left';
       if (f[o] && f[o].length) return { ids: f[o], flip: true, via: 'mirror' };
     }
-    if (depth === 0 && sid !== 'idle' && P.settings.idleFallback) {
+    if (depth === 0 && sid !== 'idle' && !isStill(sid) && P.settings.idleFallback) {
       const r = partFrames(part, 'idle', dir, 1);
       if (r.ids.length) return { ...r, via: r.via ? 'idle+mirror' : 'idle' };
     }
@@ -182,6 +186,7 @@
     Object.assign(P, d);
     if (!getPart(ui.partId)) ui.partId = P.parts[0] ? P.parts[0].id : null;
     if (!P.states.some(s => s.id === ui.stateId)) ui.stateId = 'idle';
+    if (!P.states.some(s => s.id === 'base')) P.states.unshift(BASE_STATE());
   }
   function pushUndo(snap) {
     undoStack.push(snap || snapshot());
@@ -265,6 +270,7 @@
       states: (d.states && d.states.length) ? d.states : base.states,
       images: d.images || {}
     };
+    if (!P.states.some(s => s.id === 'base')) P.states = [BASE_STATE(), ...P.states];
     P.parts.forEach(p => {
       if (!Array.isArray(p.variants)) { p.variants = [{ num: 1, frames: p.frames || {} }]; p.active = 1; }
       delete p.frames;
@@ -360,28 +366,32 @@
   function parseName(fileName) {
     const base = nfc(splitExt(nfc(fileName))[0]);
     const seg = base.split('_').map(x => x.trim());
-    if (seg.length < 4) return { ok: false, reason: `밑줄(_)로 나뉜 4~5부분이 필요해요 (지금 ${seg.length}부분)` };
+    if (seg.length < 3) return { ok: false, reason: `밑줄(_)로 나뉜 3~5부분이 필요해요 (지금 ${seg.length}부분)` };
     const dirAt = seg.findIndex(x => DIR_FROM_KO[x]);
     if (dirAt < 0) return { ok: false, reason: '방향(정면/후면/좌측/우측)이 없어요' };
     const part = seg.slice(0, dirAt).join('_');
     const rest = seg.slice(dirAt + 1);
     if (!part) return { ok: false, reason: '맨 앞에 파츠 이름이 없어요' };
-    if (rest.length < 2) return { ok: false, reason: '방향 뒤에 파츠넘버와 애니메이션 이름이 필요해요' };
+    if (rest.length < 1) return { ok: false, reason: '방향 뒤에 파츠넘버가 필요해요' };
     if (rest.length > 3) return { ok: false, reason: '애니 넘버 뒤에 다른 내용이 더 있어요 (애니메이션 이름에는 _를 쓸 수 없어요)' };
     const [v, anim, an] = rest;
     if (!isNum(v)) return { ok: false, reason: `파츠넘버 "${v}" → 숫자만 쓸 수 있어요` };
+    // 파츠넘버 뒤가 없으면 → 기본(정지) 최종본용 파일
+    if (anim === undefined) return { ok: true, part, dir: DIR_FROM_KO[seg[dirAt]], variant: parseInt(v, 10), anim: '', animNum: null };
     if (!anim) return { ok: false, reason: '애니메이션 이름이 비어 있어요' };
     if (isNum(anim)) return { ok: false, reason: `애니메이션 이름 자리에 숫자 "${anim}"가 있어요` };
     if (an !== undefined && !isNum(an)) return { ok: false, reason: `애니 넘버 "${an}" → 숫자만 쓸 수 있어요 (애니가 없으면 아예 빼세요)` };
     return { ok: true, part, dir: DIR_FROM_KO[seg[dirAt]], variant: parseInt(v, 10), anim, animNum: an === undefined ? null : parseInt(an, 10) };
   }
-  const makeName = (part, dir, variant, anim, animNum, ext) =>
-    `${nfc(part)}_${DIR_TO_KO[dir]}_${variant}_${nfc(anim)}${animNum === null || animNum === '' || animNum === undefined ? '' : '_' + animNum}${ext || '.png'}`;
+  const makeName = (part, dir, variant, anim, animNum, ext) => nfc(anim)
+    ? `${nfc(part)}_${DIR_TO_KO[dir]}_${variant}_${nfc(anim)}${animNum === null || animNum === '' || animNum === undefined ? '' : '_' + animNum}${ext || '.png'}`
+    : `${nfc(part)}_${DIR_TO_KO[dir]}_${variant}${ext || '.png'}`;
 
   // 상태(애니메이션) 이름 찾기: 아이들/걷기는 영어·비슷한 말도 인식
-  const STATE_ALIAS = { idle: ['아이들', 'idle', '대기', '기본', 'stand'], walk: ['걷기', 'walk', '이동', 'move'] };
+  const STATE_ALIAS = { base: ['기본', 'base', '정지', 'still'], idle: ['아이들', 'idle', '대기', 'stand'], walk: ['걷기', 'walk', '이동', 'move'] };
   function findStateByName(name) {
     const n = nfc(name).toLowerCase();
+    if (!n) return P.states.find(x => x.id === 'base') || null; // 애니메이션 이름 없음 = 기본(정지)
     const s = P.states.find(x => nfc(x.name).toLowerCase() === n);
     if (s) return s;
     for (const id in STATE_ALIAS) if (STATE_ALIAS[id].includes(n)) return P.states.find(x => x.id === id) || null;
@@ -399,7 +409,9 @@
     }
     return out;
   }
-  const slotKey = (part, dir, variant, anim) => `${nfc(part).toLowerCase()}|${dir}|${variant}|${nfc(anim).toLowerCase()}`;
+  const animKey = anim => { const st = findStateByName(anim); return st ? st.id : '?' + nfc(anim).toLowerCase(); };
+  const isStillAnim = anim => animKey(anim) === 'base';
+  const slotKey = (part, dir, variant, anim) => `${nfc(part).toLowerCase()}|${dir}|${variant}|${animKey(anim)}`;
 
   /** 같은 칸 안의 충돌 검사. items: [{ part, dir, variant, anim, animNum }] → Map(index → 이유) */
   function groupProblems(items) {
@@ -411,6 +423,11 @@
       groups.get(k).push(i);
     });
     for (const idxs of groups.values()) {
+      if (isStillAnim(items[idxs[0]].anim)) {
+        // 기본(정지) 칸은 방향마다 1장
+        idxs.slice(1).forEach(i => problems.set(i, '같은 파츠·모양·방향의 기본(정지) 이미지가 여러 개예요'));
+        continue;
+      }
       const statics = idxs.filter(i => items[i].animNum === null);
       const numbered = idxs.filter(i => items[i].animNum !== null);
       if (statics.length && numbered.length) statics.forEach(i => problems.set(i, '같은 칸에 애니 넘버가 있는 파일이 있어요 (넘버를 붙이거나 빼서 통일해 주세요)'));
@@ -458,7 +475,7 @@
       }
       for (const g of groups.values()) {
         const arr = sector(g.part, g.sid, g.dir, g.v);
-        const stat = g.items.find(it => it.animNum === null);
+        const stat = isStill(g.sid) ? g.items[g.items.length - 1] : g.items.find(it => it.animNum === null);
         if (stat) {
           // 애니 넘버 없음 → 정지 이미지 1장으로 칸 전체를 교체
           if (arr.length) replaced += arr.length;
@@ -487,6 +504,7 @@
     if (created.length) msg += ` · 새 파츠: ${created.join(', ')}`;
     if (newVariants.length) msg += ` · 새 모양: ${newVariants.join(', ')}`;
     if (newStates.length) msg += ` · 새 애니메이션: ${newStates.join(', ')}`;
+    if (stateCount.base) msg += ` · 기본(정지) ${stateCount.base}장`;
     if (replaced) msg += ` · 기존 ${replaced}장 교체`;
     if (dupCount) msg += ` · 중복 이미지 ${dupCount}장은 무시`;
     toast(msg, 5000);
@@ -585,11 +603,17 @@
       const first = base.split(/[_\-\s.]+/).filter(Boolean)[0] || '';
       if (first && !isNum(first) && !GUESS_DIR.some(([, ws]) => ws.includes(first.toLowerCase()))) part = first;
     }
-    // 숫자가 2개 이상이면 첫째=파츠넘버, 마지막=애니넘버 / 1개면 애니넘버
+    // 애니메이션 이름이 보이면: 숫자 2개 이상 = 파츠넘버·애니넘버, 1개 = 애니넘버
+    // 안 보이면: 기본(정지) 이미지로 보고 첫 숫자 = 파츠넘버
     let variant = '1', animNum = '';
-    if (nums.length >= 2) { variant = String(parseInt(nums[0], 10)); animNum = String(parseInt(nums[nums.length - 1], 10)); }
-    else if (nums.length === 1) animNum = String(parseInt(nums[0], 10));
-    return { part, dir, variant, anim: anim || getState(ui.stateId).name, animNum };
+    if (anim && !isStillAnim(anim)) {
+      if (nums.length >= 2) { variant = String(parseInt(nums[0], 10)); animNum = String(parseInt(nums[nums.length - 1], 10)); }
+      else if (nums.length === 1) animNum = String(parseInt(nums[0], 10));
+    } else {
+      anim = '';
+      if (nums.length) variant = String(parseInt(nums[0], 10));
+    }
+    return { part, dir, variant, anim, animNum };
   }
 
   // ── 양식 오류 팝업 ──────────────────────────────────────
@@ -632,9 +656,9 @@
     else if (it.part.includes('_')) err = '파츠이름에 _를 쓸 수 없어요';
     else if (!DIR_TO_KO[it.dir]) err = '방향을 골라 주세요';
     else if (!isNum(it.variant)) err = '파츠넘버(숫자)를 적어 주세요';
-    else if (!it.anim) err = '애니메이션 이름을 적어 주세요';
     else if (isNum(it.anim) || it.anim.includes('_')) err = '애니메이션 이름에는 숫자만 쓰거나 _를 쓸 수 없어요';
     else if (it.animNum !== '' && !isNum(it.animNum)) err = '애니넘버는 숫자이거나 비워 두세요';
+    else if (it.animNum !== '' && isStillAnim(it.anim)) err = '애니넘버를 쓰려면 애니메이션 이름이 필요해요 (비우면 기본 정지 이미지)';
     const ok = !err;
     const animNum = it.animNum === '' ? null : parseInt(it.animNum, 10);
     const newName = ok ? makeName(it.part, it.dir, parseInt(it.variant, 10), it.anim, animNum, splitExt(r.rec.name)[1]) : '';
@@ -643,7 +667,7 @@
   }
   function newCell(s) {
     if (!s.ok) return `<span class="need">${esc(s.err)}</span>`;
-    return `→ <b>${esc(s.newName)}</b>` + (s.item.animNum === null ? '<span class="static">애니 없음(정지 이미지)</span>' : '') +
+    return `→ <b>${esc(s.newName)}</b>` + (isStillAnim(s.item.anim) ? '<span class="static">기본(정지) 최종본</span>' : s.item.animNum === null ? '<span class="static">애니 없음(정지 이미지)</span>' : '') +
       (s.replaces ? '<span class="replace">같은 이름의 기존 프레임을 교체해요</span>' : '');
   }
   function renderRenameRows() {
@@ -656,7 +680,7 @@
         <td><input type="text" data-f="part" list="rnParts" value="${esc(g.part || '')}" placeholder="파츠이름" aria-label="파츠 이름"></td>
         <td><select data-f="dir" aria-label="방향"><option value="">방향</option>${DIRS.map(d => `<option value="${d}" ${g.dir === d ? 'selected' : ''}>${DIR_TO_KO[d]}</option>`).join('')}</select></td>
         <td><input type="number" data-f="variant" min="0" value="${esc(g.variant || '')}" placeholder="파츠" aria-label="파츠넘버" class="n"></td>
-        <td><input type="text" data-f="anim" list="rnAnims" value="${esc(g.anim || '')}" placeholder="애니 이름" aria-label="애니메이션 이름" class="anim"></td>
+        <td><input type="text" data-f="anim" list="rnAnims" value="${esc(g.anim || '')}" placeholder="비우면 기본(정지)" aria-label="애니메이션 이름" class="anim"></td>
         <td><input type="number" data-f="animNum" min="0" value="${esc(g.animNum == null ? '' : g.animNum)}" placeholder="없음" aria-label="애니넘버 (비우면 정지 이미지)" class="n"></td>
         <td class="rn-new">${newCell(s)}</td>
       </tr>`;
@@ -713,13 +737,14 @@
       // 다시 매길 줄들이 차지하던 번호는 비움
       for (const r of renameRows) if (!r.skip) {
         const it = rowItem(r);
-        if (it.part && it.dir && isNum(it.variant) && it.anim) used[slotKey(it.part, it.dir, it.variant, it.anim)] = used[slotKey(it.part, it.dir, it.variant, it.anim)] || 0;
+        if (it.part && it.dir && isNum(it.variant) && !isStillAnim(it.anim)) used[slotKey(it.part, it.dir, it.variant, it.anim)] = used[slotKey(it.part, it.dir, it.variant, it.anim)] || 0;
       }
     }
     for (const r of renameRows) {
       if (r.skip) continue;
       const it = rowItem(r);
-      if (!it.part || !it.dir || !isNum(it.variant) || !it.anim) continue;
+      if (isStillAnim(it.anim)) { if (r.guess.animNum === null || force) r.guess.animNum = ''; continue; }
+      if (!it.part || !it.dir || !isNum(it.variant)) continue;
       const k = slotKey(it.part, it.dir, parseInt(it.variant, 10), it.anim);
       if (force || r.guess.animNum === null) r.guess.animNum = String((used[k] || 0) + 1);
       if (isNum(r.guess.animNum)) used[k] = Math.max(used[k] || 0, parseInt(r.guess.animNum, 10));
@@ -744,6 +769,10 @@
     renderRenameRows();
   });
   $('#rnAutoNum').addEventListener('click', () => { autoNumber(true); renderRenameRows(); });
+  $('#rnBase').addEventListener('click', () => {
+    for (const r of renameRows) if (!r.skip) { r.guess.anim = ''; r.guess.animNum = ''; }
+    renderRenameRows();
+  });
   $('#rnNoAnim').addEventListener('click', () => {
     for (const r of renameRows) if (!r.skip) r.guess.animNum = '';
     renderRenameRows();
@@ -796,7 +825,7 @@
   // ── 렌더: 파츠 목록 ─────────────────────────────────────
   const partList = $('#partList');
   function firstImageOf(p) {
-    const order = [['idle', 'down'], ...P.states.flatMap(s => DIRS.map(d => [s.id, d]))];
+    const order = [['base', 'down'], ['idle', 'down'], ...P.states.flatMap(s => DIRS.map(d => [s.id, d]))];
     const f = vf(p);
     for (const [s, d] of order) { const a = f[s] && f[s][d]; if (a && a.length && P.images[a[0]]) return P.images[a[0]].data; }
     return '';
@@ -899,11 +928,14 @@
   const stateTabs = $('#stateTabs');
   const stateSettings = $('#stateSettings');
   function renderStates() {
-    stateTabs.innerHTML = P.states.map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}">${esc(s.name)}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
+    stateTabs.innerHTML = P.states.map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
       '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>';
     const st = getState(ui.stateId);
     $('#stateFps').value = st.fps;
-    if (st.builtin) {
+    $('#stateFps').disabled = !!st.still;
+    if (st.still) {
+      stateSettings.innerHTML = '<p class="still-note">애니메이션 이름·넘버가 없는 파일(<code>파츠이름_방향_파츠넘버</code>)이 모인 <b>정지 최종본</b>이에요. 파츠 편집에서 이 이미지를 <b>Ctrl+드래그</b>하면 애니메이션 칸에 복사돼요.</p>';
+    } else if (st.builtin) {
       stateSettings.innerHTML = '';
     } else {
       stateSettings.innerHTML = `
@@ -1022,21 +1054,32 @@
         ${p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
       </div>
       <div class="state-pill">편집 중인 애니메이션:
-        <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
+        <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}${s.still ? ' (정지)' : ''}</button>`).join('')}</div>
       </div>
       <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
         <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
         <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버</code><br>
-        이름을 보고 알맞은 파츠·모양·애니메이션·방향 칸에 자동으로 들어가요
+        애니메이션 이름·넘버를 빼면(<code>파츠이름_방향_파츠넘버</code>) 기본(정지) 최종본으로 들어가요
       </div>
+      ${st.still ? '' : renderBaseStrip(p)}
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
+  }
+  // 애니메이션 편집 중에 보이는 '기본(정지)' 이미지 줄 — Ctrl+드래그로 아래 칸에 복사
+  function renderBaseStrip(p) {
+    const f = vf(p).base || {};
+    if (!DIRS.some(d => f[d] && f[d].length)) return '';
+    return `<div class="base-strip">
+      <div class="base-strip-head"><b>기본 (정지) 이미지</b><span><kbd>Ctrl</kbd>+드래그 → 아래 칸에 <b>복사</b> · 그냥 드래그 → 옮기기</span></div>
+      <div class="base-row">${DIRS.map(d => `<div class="base-dir"><small>${DIR_LABEL[d]}</small>
+        <div class="frames mini" data-sid="base" data-dir="${d}">${(f[d] || []).map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')} — Ctrl+드래그로 복사">
+          <img src="${P.images[id] ? P.images[id].data : ''}" alt="${DIR_LABEL[d]} 기본 이미지"></div>`).join('')}</div></div>`).join('')}</div></div>`;
   }
   function renderSector(p, st, d) {
     const arr = (vf(p)[st.id] && vf(p)[st.id][d]) || [];
     let fb = '';
     if (!arr.length) {
       const r = partFrames(p, st.id, d);
-      if (r.ids.length) fb = r.via === 'mirror' ? '↔ 반대쪽 반전 사용 중' : r.via === 'idle' ? '아이들 이미지 사용 중' : '아이들(반전) 사용 중';
+      if (r.ids.length) fb = st.still ? '↔ 반대쪽 반전 사용 중' : r.via === 'mirror' ? '↔ 반대쪽 반전 사용 중' : r.via === 'idle' ? '아이들 이미지 사용 중' : '아이들(반전) 사용 중';
     }
     return `<div class="sector" data-dir="${d}">
       <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${arr.length}프레임</span>
@@ -1044,7 +1087,7 @@
         <button class="sm" data-act="add">+ 이미지</button>
         <button class="sm danger" data-act="clear" ${arr.length ? '' : 'disabled'}>비우기</button>
       </div>
-      <div class="frames" data-dir="${d}">
+      <div class="frames" data-sid="${st.id}" data-dir="${d}">
         ${arr.map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')}">
             <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1}번 프레임"><span class="no">${i + 1}</span>
             <button class="del" data-act="del" aria-label="${i + 1}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
@@ -1140,6 +1183,8 @@
   // 프레임 드래그(순서 변경·칸 이동) + 파일 드롭
   let dragFrame = null;
   const isFileDrag = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  // Ctrl(맥은 ⌘·Option도) 누른 채 드래그 = 복사
+  const isCopyDrag = e => e.ctrlKey || e.metaKey || e.altKey;
   function clearIns() { editor.querySelectorAll('.ins-before,.ins-after,.over').forEach(el => el.classList.remove('ins-before', 'ins-after', 'over')); }
   function insertIndex(framesEl, e) {
     const thumbs = [...framesEl.querySelectorAll('.thumb')];
@@ -1154,8 +1199,9 @@
   editor.addEventListener('dragstart', e => {
     const th = e.target.closest('.thumb');
     if (!th) return;
-    dragFrame = { dir: th.closest('.sector').dataset.dir, i: +th.dataset.i };
-    e.dataTransfer.effectAllowed = 'move';
+    const fr = th.closest('.frames');
+    dragFrame = { sid: fr.dataset.sid || ui.stateId, dir: fr.dataset.dir, i: +th.dataset.i };
+    e.dataTransfer.effectAllowed = 'copyMove';
     e.dataTransfer.setData('text/x-frame', '1');
     th.classList.add('dragging');
   });
@@ -1169,7 +1215,7 @@
     e.preventDefault();
     e.stopPropagation();
     hideOverlay();
-    e.dataTransfer.dropEffect = dragFrame ? 'move' : 'copy';
+    e.dataTransfer.dropEffect = dragFrame && !isCopyDrag(e) ? 'move' : 'copy';
     clearIns();
     framesEl.classList.add('over');
     const { el, after } = insertIndex(framesEl, e);
@@ -1188,20 +1234,35 @@
     e.preventDefault();
     e.stopPropagation();
     const dir = framesEl.dataset.dir;
+    const sid = framesEl.dataset.sid || ui.stateId;
     const { idx } = insertIndex(framesEl, e);
     clearIns();
     if (dragFrame) {
       const src = dragFrame;
       dragFrame = null;
+      const copy = isCopyDrag(e);
+      const same = src.sid === sid && src.dir === dir;
+      if (!copy && same && (idx === src.i || idx === src.i + 1)) return;
       mutate(() => {
-        const from = sector(p, ui.stateId, src.dir);
-        const [id] = from.splice(src.i, 1);
+        const from = sector(p, src.sid, src.dir);
         let to = idx;
-        if (src.dir === dir && src.i < idx) to--;
-        sector(p, ui.stateId, dir).splice(to, 0, id);
+        let id;
+        if (copy) id = from[src.i];
+        else {
+          [id] = from.splice(src.i, 1);
+          if (same && src.i < idx) to--;
+        }
+        const arr = sector(p, sid, dir);
+        // 기본(정지)은 방향마다 1장: 넣으면 교체
+        if (isStill(sid) && !same) arr.splice(0, arr.length, id);
+        else arr.splice(to, 0, id);
       });
+      if (src.sid !== sid) {
+        const what = `${DIR_LABEL[src.dir]} ${getState(src.sid).name} → ${DIR_LABEL[dir]} ${getState(sid).name}`;
+        toast(copy ? `복사했어요: ${what}` : `옮겼어요: ${what} (복사하려면 Ctrl+드래그)`, 3500);
+      }
     } else if (isFileDrag(e)) {
-      addToSector(p.id, ui.stateId, dir, e.dataTransfer.files, idx);
+      addToSector(p.id, sid, dir, e.dataTransfer.files, idx);
     }
   });
 
@@ -1212,7 +1273,7 @@
   document.addEventListener('dragover', e => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    $('#dropText').textContent = '파일 이름(파츠이름_방향_파츠넘버_애니메이션이름_애니넘버)을 보고 알맞은 칸에 넣어요 · .json은 프로젝트 열기';
+    $('#dropText').textContent = '파일 이름(파츠이름_방향_파츠넘버[_애니메이션이름_애니넘버])을 보고 알맞은 칸에 넣어요 · 애니 부분이 없으면 기본(정지) · .json은 프로젝트 열기';
     overlay.hidden = false;
     clearTimeout(overlayTimer);
     overlayTimer = setTimeout(hideOverlay, 150);
@@ -1314,7 +1375,7 @@
     for (const d of DIRS) {
       const c = cells[d];
       const n = frameCount(st.id, d);
-      const idx = n ? (ui.playing ? Math.floor(ui.t * st.fps) : ui.frame) % n : 0;
+      const idx = st.still ? 0 : n ? (ui.playing ? Math.floor(ui.t * st.fps) : ui.frame) % n : 0;
       const cw = w * z, ch = h * z;
       const pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
       if (c.canvas.width !== pw || c.canvas.height !== ph) {
@@ -1334,7 +1395,7 @@
         for (let y = 1; y < h; y++) { const py = Math.round(y * z * dpr) + .5; ctx.moveTo(0, py); ctx.lineTo(pw, py); }
         ctx.stroke();
       }
-      c.label.textContent = n ? `${idx + 1} / ${n}` : '비어 있음';
+      c.label.textContent = !n ? '비어 있음' : st.still ? (n > 1 ? `정지 (첫 장, ${n}장 중)` : '정지 이미지') : `${idx + 1} / ${n}`;
       c.el.classList.toggle('facing', play.facing === d);
     }
   }
@@ -1680,7 +1741,7 @@
           v.frames[sid][d] = list.map((data, i) => {
             const id = 'img_' + uid();
             // 새 파일명 양식과 같은 이름으로 저장 (1장이면 애니넘버 없음)
-            const name = makeName(sp.name, d, num, stName(sid), list.length > 1 ? i + 1 : null, '.png');
+            const name = makeName(sp.name, d, num, sid === 'base' ? '' : stName(sid), list.length > 1 ? i + 1 : null, '.png');
             proj.images[id] = { name, data, w: SampleCharacter.size, h: SampleCharacter.size };
             return id;
           });
@@ -1689,6 +1750,10 @@
       return v;
     };
     for (const sp of parts) {
+      // 기본(정지): 아이들 첫 장을 정지 이미지로
+      const withBase = f => f.idle ? { base: Object.fromEntries(Object.entries(f.idle).filter(([, l]) => l.length).map(([d, l]) => [d, [l[0]]])), ...f } : f;
+      sp.frames = withBase(sp.frames);
+      if (sp.variants) sp.variants = sp.variants.map(withBase);
       const part = { id: 'p_' + uid(), name: sp.name, visible: true, x: 0, y: 0, active: 1,
         variants: [toVariant(sp, 1, sp.frames), ...(sp.variants || []).map((f, i) => toVariant(sp, i + 2, f))] };
       proj.parts.push(part);

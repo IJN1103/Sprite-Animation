@@ -332,3 +332,15 @@ label.check { color: var(--text); }
 .part-item.selected .var-badge { background: rgba(255,255,255,.22) !important; color: #fff !important; }
 .bulk-btn small + small { margin-top: -2px; }
 .bulk-btn code { word-break: keep-all; overflow-wrap: anywhere; background: none; padding: 0; color: var(--primary-600); }
+
+/* 기본(정지) 최종본 */
+.still-tag { margin-left: 5px; font-size: 10px; font-weight: 700; color: var(--primary-600); background: var(--primary-50); border: 1px solid #c9d9fb; border-radius: 4px; padding: 0 4px; line-height: 15px; }
+.still-note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.base-strip { margin-top: 12px; border: 1px solid #c9d9fb; border-radius: 10px; background: #f7faff; padding: 8px 10px; }
+.base-strip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; color: var(--muted); }
+.base-strip-head b { color: var(--primary-600); }
+.base-strip-head kbd { font-size: 11px; }
+.base-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.base-dir small { display: block; font-size: 11px; color: var(--muted); text-align: center; }
+.frames.mini { min-height: 52px; padding: 4px; gap: 4px; justify-content: center; border-radius: 8px; }
+.frames.mini .thumb { width: 44px; height: 44px; }

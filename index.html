@@ -44,10 +44,11 @@
           <h2 id="partsTitle">파츠 <small>레이어</small></h2>
           <button id="btnAddPart" class="primary sm">+ 파츠 추가</button>
         </div>
-        <button id="btnBulk" class="bulk-btn" title="파츠이름_방향_넘버 이름의 이미지를 한 번에 업로드">
+        <button id="btnBulk" class="bulk-btn" title="파츠이름_방향_파츠넘버[_애니이름_애니넘버] 이름의 이미지를 한 번에 업로드">
           <b>⬆ 파일 일괄 업로드</b>
           <small><code>파츠이름_방향_파츠넘버_애니이름_애니넘버.png</code></small>
-          <small>예) 머리_정면_1_걷기_1.png · 애니넘버를 빼면 정지 이미지</small>
+          <small>예) 머리_정면_1_걷기_1.png</small>
+          <small>머리_정면_1.png → 기본(정지) 최종본</small>
         </button>
         <div class="chips" id="partPresets" aria-label="빠른 파츠 추가"></div>
         <ol id="partList" class="part-list" aria-label="파츠 목록"></ol>
@@ -200,11 +201,14 @@
               <li><b>방향</b>: 정면/후면/좌측/우측</li>
               <li><b>파츠넘버</b>: 같은 파츠의 서로 다른 모양(예: 머리 1=단발, 2=장발). 파츠 편집에서 어떤 모양을 쓸지 고를 수 있어요.</li>
               <li><b>애니메이션이름</b>: 아이들·걷기·공격 등. 없는 이름이면 애니메이션(상태)이 자동으로 추가돼요.</li>
-              <li><b>애니넘버</b>: 1, 2, 3… 순서로 재생돼요. 아예 빼면 애니 없는 정지 이미지로 취급해요.</li>
+              <li><b>애니넘버</b>: 1, 2, 3… 순서로 재생돼요. 아예 빼면 그 애니메이션의 정지 이미지로 취급해요.</li>
+              <li><b>애니메이션이름·애니넘버를 모두 빼면</b> (<code>머리_정면_1.png</code>) 애니메이션이 아닌 <b>기본(정지)</b> 최종본(앞·뒤·양옆)에 들어가요.</li>
             </ul>
             없는 파츠·모양은 자동으로 만들어지고, 같은 이름의 파일을 다시 올리면 기존 프레임을 교체해요.</li>
           <li><b>중복 이미지 무시</b> — 들어갈 칸에 그림이 똑같은 이미지가 이미 있으면 올리지 않고 무시해요(파일 이름·형식이 달라도 픽셀이 같으면 중복).
             폴더 전체를 다시 올려도 새 파일만 들어가요. 한 애니 안에서 같은 그림을 일부러 반복(예: 걷기 1·3)하는 건 한 번에 올리면 그대로 들어가요.</li>
+          <li><b>기본 → 애니메이션 복사</b> — 파츠 편집에서 애니메이션을 고르면 위에 기본(정지) 이미지 줄이 보여요.
+            <kbd>Ctrl</kbd>(맥은 <kbd>⌥</kbd>/<kbd>⌘</kbd>)을 누른 채 원하는 애니메이션 칸으로 끌어다 놓으면 <b>복사</b>돼요. 그냥 끌면 옮겨져요. 칸끼리도 같은 방식으로 복사할 수 있어요.</li>
           <li>양식에 맞지 않는 파일은 넣지 않고, 어떤 파일이 왜 틀렸는지와 함께 이름을 바꿀 수 있는 창이 떠요.</li>
           <li>같은 이름의 파일을 다시 올리면 기존 프레임을 새 파일로 교체해요 (수정본 반영할 때 편리).</li>
           <li>파츠마다 프레임 수가 달라도 돼요. 예: 옷 4장 + 눈 2장 → 각자 반복하며 합쳐져요.</li>
@@ -224,7 +228,7 @@
       <h2 id="rnTitle">양식에 맞지 않는 파일</h2>
       <p id="rnIntro" class="rn-intro"></p>
       <p class="rn-format">양식: <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버.png</code><br>
-        예) <code>머리_정면_1_걷기_1.png</code> (머리 모양1, 걷기 1번째 프레임) · <code>머리_정면_2_아이들.png</code> (머리 모양2, 애니 없는 정지 이미지)</p>
+        예) <code>머리_정면_1_걷기_1.png</code> (머리 모양1, 걷기 1번째 프레임) · <code>머리_정면_2.png</code> (머리 모양2, 애니메이션 칸을 비우면 기본(정지) 최종본)</p>
       <p id="rnNotImages" class="rn-warn-line" hidden></p>
       <div class="rn-bulk">
         <span>체크한 파일에 한꺼번에:</span>
@@ -235,7 +239,8 @@
         <button type="button" id="rnApplyAll" class="sm">적용</button>
         <span class="sep"></span>
         <button type="button" id="rnAutoNum" class="sm" title="같은 파츠·방향·모양·애니메이션끼리 이어서 1, 2, 3… 매기기">애니넘버 자동 매기기</button>
-        <button type="button" id="rnNoAnim" class="sm" title="애니넘버를 모두 비워 정지 이미지로">애니넘버 모두 비우기</button>
+        <button type="button" id="rnBase" class="sm" title="애니메이션 이름·넘버를 모두 비워 기본(정지) 최종본으로">모두 기본(정지)로</button>
+        <button type="button" id="rnNoAnim" class="sm" title="애니메이션 이름은 두고 애니넘버만 비워 그 애니메이션의 정지 이미지로">애니넘버 모두 비우기</button>
       </div>
       <datalist id="rnParts"></datalist>
       <datalist id="rnAnims"></datalist>
