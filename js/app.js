@@ -79,7 +79,32 @@
   }
   const vf = part => activeV(part).frames;
   function forEachId(p, fn) {
-    for (const v of p.variants) for (const s in v.frames) for (const d in v.frames[s]) v.frames[s][d].forEach(fn);
+    for (const v of p.variants) {
+      for (const s in v.frames) for (const d in v.frames[s]) v.frames[s][d].forEach(fn);
+      // 움직임 템플릿의 교체 프레임
+      if (v.over) for (const s in v.over) for (const d in v.over[s]) for (const i in v.over[s][d]) fn(v.over[s][d][i]);
+    }
+  }
+  // 교체 프레임: v.over[sid][dir][frameIndex] = imgId
+  const overOf = (v, sid, dir) => (v.over && v.over[sid] && v.over[sid][dir]) || {};
+  function setOver(v, sid, dir, i, id) {
+    v.over = v.over || {};
+    v.over[sid] = v.over[sid] || {};
+    v.over[sid][dir] = v.over[sid][dir] || {};
+    if (id) v.over[sid][dir][i] = id; else delete v.over[sid][dir][i];
+  }
+  // 움직임 템플릿: state.motion = { n: 프레임 수, offs: { 파츠id: [[dx, dy], ...] } }
+  const motionOf = sid => { const st = P.states.find(s => s.id === sid); return st && !st.still && st.motion && st.motion.on ? st.motion : null; };
+  const offAt = (m, partId, i) => { const a = m.offs && m.offs[partId]; return (a && a[i]) || [0, 0]; };
+  /** 기본(정지) 이미지 찾기 (없으면 반대쪽 반전) → { id, flip } | null */
+  function baseOf(part, dir, v) {
+    const f = (v || activeV(part)).frames.base || {};
+    if (f[dir] && f[dir].length) return { id: f[dir][0], flip: false, dir };
+    if (P.settings.mirror && (dir === 'left' || dir === 'right')) {
+      const o = dir === 'left' ? 'right' : 'left';
+      if (f[o] && f[o].length) return { id: f[o][0], flip: true, dir: o };
+    }
+    return null;
   }
   const sector = (part, sid, dir, v) => {
     const f = (v || activeV(part)).frames;
@@ -119,9 +144,24 @@
       const o = dir === 'left' ? 'right' : 'left';
       if (f[o] && f[o].length) return { ids: f[o], flip: true, via: 'mirror' };
     }
+    // 직접 그린 프레임이 없으면 → 움직임 템플릿으로 기본(정지) 이미지에서 자동 생성
+    const m = motionOf(sid);
+    const b = m && baseOf(part, dir);
+    if (b) {
+      const v = activeV(part);
+      const own = overOf(v, sid, dir), opp = b.flip ? overOf(v, sid, b.dir) : {};
+      const ids = [], fl = [], offs = [], ov = [];
+      for (let i = 0; i < m.n; i++) {
+        if (own[i]) { ids.push(own[i]); fl.push(false); ov.push(true); }
+        else if (opp[i]) { ids.push(opp[i]); fl.push(true); ov.push(true); }
+        else { ids.push(b.id); fl.push(b.flip); ov.push(false); }
+        offs.push(offAt(m, part.id, i));
+      }
+      return { ids, flip: b.flip, fl, offs, ov, via: 'motion' };
+    }
     if (depth === 0 && sid !== 'idle' && !isStill(sid) && P.settings.idleFallback) {
       const r = partFrames(part, 'idle', dir, 1);
-      if (r.ids.length) return { ...r, via: r.via ? 'idle+mirror' : 'idle' };
+      if (r.ids.length) return { ...r, via: r.via === 'mirror' ? 'idle+mirror' : 'idle' };
     }
     return { ids: [], flip: false, via: null };
   }
@@ -151,15 +191,20 @@
     for (let i = P.parts.length - 1; i >= 0; i--) {
       const p = P.parts[i];
       if (!shown(p)) continue;
-      const { ids, flip } = partFrames(p, sid, dir);
+      const r = partFrames(p, sid, dir);
+      const { ids } = r;
       if (!ids.length) continue;
-      const im = getImg(ids[idx % ids.length]);
+      const k = idx % ids.length;
+      const im = getImg(ids[k]);
       if (!im) continue;
+      const flip = r.fl ? r.fl[k] : r.flip;
+      const [dx, dy] = r.offs ? r.offs[k] : [0, 0];
       if (flip) {
+        // 반전 상태에서도 이동은 화면 기준
         c.save(); c.translate(w, 0); c.scale(-1, 1);
-        c.drawImage(im, p.x, p.y);
+        c.drawImage(im, p.x - dx, p.y + dy);
         c.restore();
-      } else c.drawImage(im, p.x, p.y);
+      } else c.drawImage(im, p.x + dx, p.y + dy);
     }
     return target;
   }
@@ -456,7 +501,7 @@
   /** 양식에 맞는 파일 배치. items: [{ rec, part, dir, variant, anim, animNum }] */
   function placeFiles(items, dupCount = 0) {
     const created = [], newStates = [], newVariants = [], partsTouched = new Set(), stateCount = {};
-    let replaced = 0;
+    let replaced = 0, overCount = 0;
     mutate(() => {
       registerImages(items.map(i => i.rec));
       const groups = new Map();
@@ -484,8 +529,15 @@
         if (!groups.has(k)) groups.set(k, { part, v: variantOf(part, it.variant), sid: st.id, dir: it.dir, items: [] });
         groups.get(k).items.push(it);
       }
-      for (const g of groups.values()) {
+      // 기본(정지)을 먼저 넣어야 템플릿 교체 판단이 맞음
+      for (const g of [...groups.values()].sort((a, b) => isStill(b.sid) - isStill(a.sid))) {
         const arr = sector(g.part, g.sid, g.dir, g.v);
+        const m = motionOf(g.sid);
+        if (m && !arr.length && baseOf(g.part, g.dir, g.v) && g.items.every(it => it.animNum !== null && it.animNum >= 1 && it.animNum <= m.n)) {
+          // 움직임 템플릿 애니: 번호 붙은 파일은 그 프레임만 교체
+          for (const it of g.items) { setOver(g.v, g.sid, g.dir, it.animNum - 1, it.rec.id); overCount++; }
+          continue;
+        }
         const stat = isStill(g.sid) ? g.items[g.items.length - 1] : g.items.find(it => it.animNum === null);
         if (stat) {
           // 애니 넘버 없음 → 정지 이미지 1장으로 칸 전체를 교체
@@ -516,6 +568,7 @@
     if (newVariants.length) msg += ` · 새 모양: ${newVariants.join(', ')}`;
     if (newStates.length) msg += ` · 새 애니메이션: ${newStates.join(', ')}`;
     if (stateCount.base) msg += ` · 기본(정지) ${stateCount.base}장`;
+    if (overCount) msg += ` · 템플릿 프레임 교체 ${overCount}장`;
     if (replaced) msg += ` · 기존 ${replaced}장 교체`;
     if (dupCount) msg += ` · 중복 이미지 ${dupCount}장은 무시`;
     toast(msg, 5000);
@@ -527,7 +580,8 @@
     const st = findStateByName(it.anim);
     const v = part && variantOf(part, it.variant);
     const arr = v && st && v.frames[st.id] && v.frames[st.id][it.dir];
-    return new Set((arr || []).map(hashOfId));
+    const ov = v && st ? Object.values(overOf(v, st.id, it.dir)) : [];
+    return new Set([...(arr || []), ...ov].map(hashOfId));
   }
   /** 이미 넣은 적 있는 같은 원본 파일(이름+그림)인지 — 양식 오류로 이름을 바꿔 넣었던 파일 재업로드 대비 */
   function seenOriginal(rec) {
@@ -943,6 +997,7 @@
     stateTabs.innerHTML = P.states.map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
       '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>';
     const st = getState(ui.stateId);
+    renderMotion(st);
     $('#stateFps').value = st.fps;
     $('#stateFps').disabled = !!st.still;
     if (st.still) {
@@ -957,6 +1012,95 @@
         <button id="stDel" class="sm danger">상태 삭제</button>`;
     }
   }
+  // ── 움직임 템플릿 패널 ──────────────────────────────────
+  const motionPanel = $('#motionPanel');
+  const fmtOff = o => !o || (!o[0] && !o[1]) ? '' : o[0] ? `${o[0]},${o[1]}` : String(o[1]);
+  function parseOff(t) {
+    t = nfc(t).replace(/\s+/g, '');
+    if (!t) return [0, 0];
+    const m = /^(-?\d+)(?:,(-?\d+))?$/.exec(t);
+    if (!m) return null;
+    return m[2] === undefined ? [0, +m[1]] : [+m[1], +m[2]];
+  }
+  let keepMotionDom = false;
+  const motionOpen = {}; // 애니메이션별 패널 펼침 상태
+  motionPanel.addEventListener('toggle', e => { motionOpen[ui.stateId] = e.target.open; }, true);
+  function renderMotion(st) {
+    if (keepMotionDom) { keepMotionDom = false; return; }
+    if (st.still) { motionPanel.innerHTML = ''; return; }
+    const m = st.motion || { on: false, n: 2, offs: {} };
+    const open = st.id in motionOpen ? motionOpen[st.id] : !!m.on;
+    const n = m.n || 2;
+    const cols = [...Array(n).keys()];
+    const manual = P.parts.filter(p => DIRS.some(d => { const a = vf(p)[st.id] && vf(p)[st.id][d]; return a && a.length; }));
+    const noBase = P.parts.filter(p => !DIRS.some(d => baseOf(p, d)));
+    const same = i => { const vals = P.parts.map(p => fmtOff(offAt(m, p.id, i))); return vals.length && vals.every(v => v === vals[0]) ? vals[0] : ''; };
+    motionPanel.innerHTML = `<details class="motion"${open ? ' open' : ''}>
+      <summary><b>움직임 템플릿</b> <span class="mt-state ${m.on ? 'on' : ''}">${m.on ? '켜짐' : '꺼짐'}</span>
+        <small>기본(정지) 이미지 + 파츠별 이동으로 '${esc(st.name)}'을(를) 모든 모양에 자동으로 만들어요</small></summary>
+      <div class="mt-body">
+        <div class="mt-top">
+          <label class="check"><input type="checkbox" id="mtOn" ${m.on ? 'checked' : ''}> 이 애니메이션을 템플릿으로 자동 생성</label>
+          <label>프레임 수 <input type="number" id="mtN" min="1" max="24" value="${n}"></label>
+          <button type="button" class="sm" id="mtPreset" title="2프레임: 2번째 프레임에서 하체를 뺀 파츠가 1px 아래로">숨쉬기 예시 넣기</button>
+          <button type="button" class="sm danger" id="mtClear">이동값 비우기</button>
+        </div>
+        <p class="mt-hint">칸의 숫자 = 위아래 이동 px (<b>1</b> = 1px 아래, <b>-1</b> = 위). 좌우도 옮기려면 <b>x,y</b> (예: <b>1,-1</b>). 빈칸 = 그대로.
+          특정 프레임만 다른 그림(눈 깜빡임 등)은 파츠 편집에서 그 프레임 칸에 그림을 놓으면 돼요.</p>
+        <div class="mt-wrap"><table class="mt-table">
+          <thead><tr><th>파츠</th>${cols.map(i => `<th>${i + 1}</th>`).join('')}</tr></thead>
+          <tbody>
+            <tr class="mt-all"><th title="입력하면 모든 파츠에 같은 값">전체</th>${cols.map(i => `<td><input data-p="*" data-i="${i}" value="${esc(same(i))}" placeholder="0" aria-label="전체 ${i + 1}프레임 이동"></td>`).join('')}</tr>
+            ${P.parts.map(p => `<tr${manual.includes(p) ? ' class="mt-manual" title="이 애니메이션에 직접 그린 프레임이 있어서 그 그림을 써요"' : ''}><th>${esc(p.name)}${manual.includes(p) ? ' <small>직접 그림</small>' : ''}</th>${cols.map(i => `<td><input data-p="${p.id}" data-i="${i}" value="${esc(fmtOff(offAt(m, p.id, i)))}" placeholder="0" aria-label="${esc(p.name)} ${i + 1}프레임 이동"></td>`).join('')}</tr>`).join('')}
+          </tbody></table></div>
+        ${m.on && noBase.length ? `<p class="mt-warn">기본(정지) 이미지가 없는 파츠는 템플릿이 적용되지 않아요: ${noBase.map(p => esc(p.name)).join(', ')}</p>` : ''}
+      </div></details>`;
+  }
+  const ensureMotion = st => (st.motion = st.motion || { on: false, n: 2, offs: {} });
+  motionPanel.addEventListener('change', e => {
+    const st = getState(ui.stateId);
+    const t = e.target;
+    if (t.id === 'mtOn') {
+      mutate(() => { const m = ensureMotion(st); m.on = t.checked; });
+      if (t.checked) toast(`'${st.name}': 직접 그린 프레임이 없는 파츠는 기본(정지) 이미지로 자동 생성해요`, 4000);
+      return;
+    }
+    if (t.id === 'mtN') { mutate(() => { ensureMotion(st).n = clamp(parseInt(t.value, 10) || 1, 1, 24); }); return; }
+    if (t.dataset.p) {
+      const o = parseOff(t.value);
+      if (!o) { toast('숫자 하나(위아래) 또는 x,y 형식으로 적어 주세요'); renderMotion(st); return; }
+      const i = +t.dataset.i;
+      // 표를 다시 그리지 않음 (Tab으로 다음 칸 이동이 끊기지 않게)
+      t.value = fmtOff(o);
+      if (t.dataset.p === '*') motionPanel.querySelectorAll(`input[data-i="${i}"]`).forEach(x => { x.value = fmtOff(o); });
+      keepMotionDom = true;
+      mutate(() => {
+        const m = ensureMotion(st);
+        m.offs = m.offs || {};
+        for (const p of (t.dataset.p === '*' ? P.parts : [getPart(t.dataset.p)])) {
+          const a = m.offs[p.id] = m.offs[p.id] || [];
+          while (a.length <= i) a.push([0, 0]);
+          a[i] = o;
+        }
+      });
+    }
+  });
+  motionPanel.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
+  motionPanel.addEventListener('click', e => {
+    const st = getState(ui.stateId);
+    if (e.target.id === 'mtPreset') {
+      const lower = /하의|바지|치마|신발|다리|발|그림자/;
+      mutate(() => {
+        const m = ensureMotion(st);
+        m.on = true; m.n = 2; m.offs = {};
+        for (const p of P.parts) m.offs[p.id] = lower.test(p.name) ? [[0, 0], [0, 0]] : [[0, 0], [0, 1]];
+        if (st.fps > 4) st.fps = 3;
+      });
+      toast('숨쉬기 예시: 2번째 프레임에서 하체를 뺀 파츠가 1px 내려가요. 표에서 자유롭게 고치세요', 4500);
+    }
+    if (e.target.id === 'mtClear') mutate(() => { ensureMotion(st).offs = {}; });
+  });
+
   stateTabs.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1106,6 +1250,8 @@
   }
   function renderSector(p, st, d) {
     const arr = (vf(p)[st.id] && vf(p)[st.id][d]) || [];
+    const m = motionOf(st.id);
+    if (m && !arr.length && baseOf(p, d)) return renderMotionSector(p, st, d, m);
     let fb = '';
     if (!arr.length) {
       const r = partFrames(p, st.id, d);
@@ -1123,6 +1269,33 @@
             <button class="del" data-act="del" aria-label="${i + 1}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
         <button class="add-tile" data-act="add" aria-label="${DIR_LABEL[d]} 칸에 이미지 추가">${arr.length ? '+<br>추가' : '+<br>이미지<br>놓기'}</button>
       </div></div>`;
+  }
+
+  // 움직임 템플릿 칸: 프레임마다 자동(기본 이미지+이동) 또는 교체 그림
+  function renderMotionSector(p, st, d, m) {
+    const r = partFrames(p, st.id, d);
+    const b = baseOf(p, d);
+    const im0 = P.images[b.id] || {};
+    const sc = 64 / Math.max(im0.w || P.canvas.w, im0.h || P.canvas.h);
+    const nOver = r.ov.filter(Boolean).length;
+    return `<div class="sector motion-sector" data-dir="${d}">
+      <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · 템플릿 ${m.n}프레임${nOver ? ` · 교체 ${nOver}` : ''}</span>
+        <span class="fallback">${b.flip ? '반대쪽 기본 반전 · ' : ''}자동 생성</span>
+        <button class="sm" data-act="add" title="직접 그린 프레임을 넣으면 이 방향은 템플릿 대신 그 그림을 써요">+ 직접 그린 프레임</button>
+      </div>
+      <div class="mslots" data-dir="${d}">
+        ${r.ids.map((id, i) => { const [dx, dy] = r.offs[i]; const fl = r.fl[i];
+          return `<div class="mslot${r.ov[i] ? ' over' : ''}" data-i="${i}" data-dir="${d}" tabindex="0" role="button"
+            title="${i + 1}번째 프레임 — ${r.ov[i] ? '교체 그림 (×로 되돌리기)' : '자동 (그림을 놓거나 클릭하면 이 프레임만 교체)'}">
+            <img src="${P.images[id] ? P.images[id].data : ''}" alt="" style="transform:translate(${dx * sc}px,${dy * sc}px)${fl ? ' scaleX(-1)' : ''}">
+            <span class="no">${i + 1}</span><span class="tag">${r.ov[i] ? '교체' : '자동'}</span>
+            ${r.ov[i] ? `<button class="del" data-act="mdel" aria-label="${i + 1}번 프레임 교체 취소">${ICON.x}</button>` : ''}</div>`; }).join('')}
+      </div>
+      <p class="mslot-hint">프레임 칸에 그림을 끌어다 놓거나(파일·기본 이미지) 클릭하면 <b>그 프레임만</b> 교체돼요. 이동값은 그대로 적용돼요.</p></div>`;
+  }
+  function setSlot(p, dir, i, id) {
+    const st = getState(ui.stateId);
+    mutate(() => { setOver(activeV(p), st.id, dir, i, id); });
   }
 
   // 편집기 이벤트 (위임)
@@ -1166,6 +1339,10 @@
       mutate(() => { p.variants = p.variants.filter(x => x !== v); p.active = p.variants[0].num; });
       return;
     }
+    const md = t.closest('[data-act=mdel]');
+    if (md) { const sl = md.closest('.mslot'); setSlot(p, sl.dataset.dir, +sl.dataset.i, null); toast(`${+sl.dataset.i + 1}번 프레임을 자동으로 되돌렸어요`); return; }
+    const sl = t.closest('.mslot');
+    if (sl) { fileTarget = { dir: sl.dataset.dir, slot: +sl.dataset.i }; fileImages.click(); return; }
     const hd = t.closest('[data-act=hrdel]');
     if (hd) { mutate(() => { activeV(p).hides.splice(+hd.dataset.k, 1); }); return; }
     const tab = t.closest('#edStates button');
@@ -1184,13 +1361,14 @@
     }
   });
   editor.addEventListener('keydown', e => {
-    if (e.target.id === 'bulkDrop' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
+    if ((e.target.id === 'bulkDrop' || e.target.classList.contains('mslot')) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
   });
   fileImages.addEventListener('change', () => {
     const files = [...fileImages.files];
     fileImages.value = '';
     if (!files.length) return;
     if (fileTarget === 'bulk') bulkAdd(files);
+    else if (fileTarget && fileTarget.slot != null && selPart()) slotFromFiles(selPart(), fileTarget.dir, fileTarget.slot, files);
     else if (fileTarget && selPart()) addToSector(ui.partId, ui.stateId, fileTarget.dir, files);
   });
   editor.addEventListener('focusin', e => { if (['edName', 'edX', 'edY'].includes(e.target.id)) pendingSnap = snapshot(); });
@@ -1224,12 +1402,19 @@
     }
   });
 
+  async function slotFromFiles(p, dir, i, files) {
+    const recs = await readImages(files);
+    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
+    mutate(() => { registerImages([recs[0]]); setOver(activeV(p), ui.stateId, dir, i, recs[0].id); });
+    toast(`${DIR_LABEL[dir]} ${i + 1}번 프레임을 '${recs[0].name}'(으)로 교체했어요`);
+  }
+
   // 프레임 드래그(순서 변경·칸 이동) + 파일 드롭
   let dragFrame = null;
   const isFileDrag = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   // Ctrl(맥은 ⌘·Option도) 누른 채 드래그 = 복사
   const isCopyDrag = e => e.ctrlKey || e.metaKey || e.altKey;
-  function clearIns() { editor.querySelectorAll('.ins-before,.ins-after,.over').forEach(el => el.classList.remove('ins-before', 'ins-after', 'over')); }
+  function clearIns() { editor.querySelectorAll('.ins-before,.ins-after,.over:not(.mslot),.mslot.dragover').forEach(el => el.classList.remove('ins-before', 'ins-after', 'over', 'dragover')); }
   function insertIndex(framesEl, e) {
     const thumbs = [...framesEl.querySelectorAll('.thumb')];
     const th = e.target.closest('.thumb');
@@ -1255,6 +1440,8 @@
     const bulk = e.target.closest('#bulkDrop');
     if (!(dragFrame || isFileDrag(e))) return;
     if (bulk && isFileDrag(e)) { e.preventDefault(); e.stopPropagation(); clearIns(); bulk.classList.add('over'); hideOverlay(); return; }
+    const slot = e.target.closest('.mslot');
+    if (slot) { e.preventDefault(); e.stopPropagation(); hideOverlay(); clearIns(); slot.classList.add('dragover'); e.dataTransfer.dropEffect = 'copy'; return; }
     if (!framesEl) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1266,7 +1453,7 @@
     if (el) el.classList.add(after ? 'ins-after' : 'ins-before');
   });
   editor.addEventListener('dragleave', e => {
-    if (e.target.classList && (e.target.classList.contains('frames') || e.target.id === 'bulkDrop') && !e.target.contains(e.relatedTarget)) clearIns();
+    if (e.target.classList && (e.target.classList.contains('frames') || e.target.classList.contains('mslot') || e.target.id === 'bulkDrop') && !e.target.contains(e.relatedTarget)) clearIns();
   });
   editor.addEventListener('drop', e => {
     const p = selPart();
@@ -1274,6 +1461,18 @@
     const bulk = e.target.closest('#bulkDrop');
     if (!p) return;
     if (bulk && isFileDrag(e)) { e.preventDefault(); e.stopPropagation(); clearIns(); bulkAdd(e.dataTransfer.files); return; }
+    const slot = e.target.closest('.mslot');
+    if (slot) {
+      e.preventDefault(); e.stopPropagation(); clearIns();
+      const dir = slot.dataset.dir, i = +slot.dataset.i;
+      if (dragFrame) {
+        // 교체 칸으로는 항상 복사 (원본은 그대로)
+        const src = dragFrame; dragFrame = null;
+        const id = sector(p, src.sid, src.dir)[src.i];
+        if (id) { setSlot(p, dir, i, id); toast(`${DIR_LABEL[dir]} ${i + 1}번 프레임을 교체했어요 (원본은 그대로)`); }
+      } else if (isFileDrag(e)) slotFromFiles(p, dir, i, e.dataTransfer.files);
+      return;
+    }
     if (!framesEl) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1805,6 +2004,12 @@
     // 예제 액션: '옷' 걷기 프레임 일부 재사용 (오른쪽은 반전으로 대체)
     const bf = proj.parts.find(p => p.name === '옷').variants[0].frames;
     bf.s_wave = { down: bf.walk.down.slice(0, 2), up: bf.walk.up.slice(0, 2), left: bf.walk.left.slice(0, 2) };
+    // 예제 움직임 템플릿: '숨쉬기' = 기본(정지) 이미지 + 상체 1px 들썩임, 눈은 4번째 프레임만 깜빡임 그림으로 교체
+    const breath = { id: 's_breath', name: '숨쉬기', fps: 4, loop: true, key: 'KeyK', builtin: false, motion: { on: true, n: 4, offs: {} } };
+    proj.states.push(breath);
+    for (const p of proj.parts) breath.motion.offs[p.id] = p.name === '옷' ? [] : [[0, 0], [0, 0], [0, 1], [0, 1]];
+    const eye = proj.parts.find(p => p.name === '눈').variants[0];
+    for (const d of DIRS) { const l = eye.frames.idle[d]; if (l && l.length >= 4) setOver(eye, 's_breath', d, 3, l[3]); }
     const had = P.parts.length;
     if (had) pushUndo();
     const keepUndo = undoStack;
@@ -1813,7 +2018,7 @@
     ui.partId = proj.parts[0].id;
     await waitImages();
     changed(true);
-    toast('예제를 불러왔어요! W A S D로 움직이고 J로 액션 · 머리는 모양 1/2를 바꿔 볼 수 있어요', 4500);
+    toast('예제를 불러왔어요! W A S D로 움직이고 J로 액션, K로 숨쉬기(움직임 템플릿 예시) · 머리는 모양 1/2를 바꿔 볼 수 있어요', 5000);
   }
   $('#btnSample').addEventListener('click', loadSample);
 

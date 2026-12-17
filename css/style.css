@@ -354,3 +354,41 @@ label.check { color: var(--text); }
 #hrAdd { font-size: 12px; padding: 3px 6px; max-width: 170px; }
 .hid-note { margin: 0 0 6px; padding: 6px 10px; border-radius: 8px; background: #fff3e6; color: #9a4d00; }
 .hid-by { flex: none; font-size: 10.5px; font-weight: 700; color: #9a4d00; background: #fff3e6; border: 1px solid #f3c99a; border-radius: 4px; padding: 0 4px; line-height: 15px; cursor: help; }
+
+/* 움직임 템플릿 */
+#motionPanel:empty { display: none; }
+.motion { margin-bottom: 10px; border: 1px solid #dbe6fa; border-radius: 10px; background: #f8fbff; }
+.motion summary { cursor: pointer; padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.motion summary b { color: var(--primary-600); }
+.motion summary small { color: var(--muted); font-size: 11.5px; }
+.mt-state { font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 0 5px; line-height: 16px; background: #e8edf5; color: var(--muted); }
+.mt-state.on { background: var(--primary); color: #fff; }
+.mt-body { padding: 0 12px 10px; }
+.mt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.mt-top input[type=number] { width: 60px; }
+.mt-hint { margin: 8px 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.mt-wrap { overflow-x: auto; }
+.mt-table { border-collapse: collapse; font-size: 12.5px; }
+.mt-table th, .mt-table td { padding: 2px 3px; text-align: center; }
+.mt-table tbody th { text-align: left; padding-right: 10px; white-space: nowrap; font-weight: 600; }
+.mt-table thead th { color: var(--muted); font-weight: 600; }
+.mt-table input { width: 46px; padding: 3px 4px; text-align: center; font-size: 12.5px; }
+.mt-all th { color: var(--primary-600); }
+.mt-all input { background: var(--primary-50); }
+.mt-manual th { color: var(--muted); }
+.mt-manual th small { font-size: 10px; color: var(--accent); }
+.mt-manual input { opacity: .5; }
+.mt-warn { margin: 8px 0 0; font-size: 12px; color: #9a4d00; }
+.mslots { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 10px 4px; }
+.mslot { position: relative; width: 64px; height: 64px; border-radius: 8px; border: 1.5px dashed #b8cbee; overflow: hidden; cursor: pointer;
+  background: repeating-conic-gradient(#eef2f8 0 25%, #fff 0 50%) 0 0 / 8px 8px; flex: none; }
+.mslot img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block; pointer-events: none; opacity: .75; }
+.mslot.over { border: 1.5px solid var(--accent); }
+.mslot.over img { opacity: 1; }
+.mslot.dragover { background: var(--primary-50); border-color: var(--primary); }
+.mslot .no { position: absolute; left: 3px; top: 3px; background: var(--primary); color: #fff; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 4px; line-height: 15px; }
+.mslot .tag { position: absolute; left: 3px; bottom: 3px; font-size: 9.5px; font-weight: 700; color: var(--muted); background: rgba(255,255,255,.85); border-radius: 3px; padding: 0 3px; }
+.mslot.over .tag { color: #fff; background: var(--accent); }
+.mslot .del { position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; border: none; border-radius: 5px; background: rgba(255,255,255,.9); color: var(--danger, #d33); display: grid; place-items: center; padding: 0; }
+.mslot .del svg { width: 12px; height: 12px; }
+.mslot-hint { margin: 0; padding: 0 10px 8px; font-size: 11.5px; color: var(--muted); }
