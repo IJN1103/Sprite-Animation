@@ -286,40 +286,6 @@
     }
   }
 
-  const DIR_WORDS = {
-    down: { long: ['front', 'down', 'south', 'forward'], ko: ['앞', '정면', '아래'], short: ['f', 'd', 's', 'fr', 'dn'] },
-    up: { long: ['back', 'up', 'north', 'rear'], ko: ['뒤', '후면', '위', '뒷'], short: ['b', 'u', 'n', 'bk'] },
-    left: { long: ['left', 'west'], ko: ['왼', '좌'], short: ['l', 'w', 'lt'] },
-    right: { long: ['right', 'east'], ko: ['오른', '우측', '오'], short: ['r', 'e', 'rt'] }
-  };
-  const PART_WORDS = ['앞머리', '뒷머리', '옆머리', '앞치마', '오른손', '왼손'];
-  function classify(name) {
-    let base = name.replace(/\.[^.]+$/, '').toLowerCase();
-    // '앞머리'처럼 방향 글자가 들어간 파츠 이름은 방향 판정에서 제외
-    const names = [...PART_WORDS, ...PRESETS, ...P.parts.map(p => p.name.toLowerCase())].sort((a, b) => b.length - a.length);
-    for (const n of names) if (n.length >= 2) base = base.split(n).join(' ');
-    const tokens = base.split(/[^a-z0-9가-힣]+/).filter(Boolean);
-    const subtokens = base.split(/[^a-z가-힣]+|(?<=[a-z])(?=[가-힣])|(?<=[가-힣])(?=[a-z])/).filter(Boolean);
-    let dir = null;
-    for (const d of DIRS) {
-      const w = DIR_WORDS[d];
-      if (w.long.some(x => subtokens.includes(x) || (x.length >= 4 && base.includes(x)))) { dir = d; break; }
-    }
-    if (!dir) for (const d of DIRS) { if (DIR_WORDS[d].ko.some(x => base.includes(x))) { dir = d; break; } }
-    if (!dir) for (const d of DIRS) { if (DIR_WORDS[d].short.some(x => subtokens.includes(x))) { dir = d; break; } }
-    let sid = null;
-    for (const s of P.states) {
-      if (s.builtin) continue;
-      if (base.includes(s.name.toLowerCase())) { sid = s.id; break; }
-    }
-    if (!sid) {
-      if (/walk|run|move|걷|이동/.test(base)) sid = 'walk';
-      else if (/idle|stand|wait|대기|아이들|기본/.test(base)) sid = 'idle';
-    }
-    void tokens;
-    return { dir, sid };
-  }
-
   async function addToSector(partId, sid, dir, files, at) {
     const recs = await readImages(files);
     if (!recs.length) { toast('이미지 파일이 없어요'); return; }
@@ -332,34 +298,273 @@
     toast(`${getPart(partId).name} · ${DIR_LABEL[dir]}에 ${recs.length}장 추가`);
   }
 
-  async function bulkAdd(files) {
-    const recs = await readImages(files);
-    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
-    let part = selPart();
-    const skipped = [];
-    let added = 0;
-    mutate(() => {
-      if (!part) { part = createPart('파츠 ' + (P.parts.length + 1)); ui.partId = part.id; }
-      registerImages(recs);
-      for (const r of recs) {
-        const c = classify(r.name);
-        const dir = c.dir;
-        if (!dir) { skipped.push(r.name); continue; }
-        sector(part, c.sid || ui.stateId, dir).push(r.id);
-        added++;
-      }
-      // 방향 단어가 하나도 없으면: 현재 상태의 '앞' 칸에 순서대로
-      if (!added && skipped.length) {
-        const arr = sector(part, ui.stateId, 'down');
-        recs.forEach(r => arr.push(r.id));
-        added = recs.length;
-        skipped.length = 0;
-        toast(`파일 이름에 방향이 없어 '${part.name} · 앞' 칸에 ${added}장을 넣었어요`);
-      }
-    });
-    if (skipped.length) toast(`${added}장 자동 분류 완료 · 방향을 알 수 없는 ${skipped.length}장은 제외했어요 (${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '…' : ''})`, 5000);
-    else if (added && !toastEl.classList.contains('show')) toast(`${added}장을 '${part.name}'에 자동 분류해서 넣었어요`);
+  // ── 파일명 양식: 파츠이름_방향_넘버.png ─────────────────
+  const DIR_FROM_KO = { '정면': 'down', '후면': 'up', '좌측': 'left', '우측': 'right' };
+  const DIR_TO_KO = { down: '정면', up: '후면', left: '좌측', right: '우측' };
+  const FORMAT_TEXT = '파츠이름_방향_넘버 (방향: 정면/후면/좌측/우측)';
+  const nfc = s => String(s).normalize('NFC').trim();
+  const splitExt = name => { const m = /(\.[^.]+)$/.exec(name); return m ? [name.slice(0, -m[1].length), m[1]] : [name, '.png']; };
+
+  /** 양식 검사: { ok, part, dir, num } 또는 { ok:false, reason } */
+  function parseName(fileName) {
+    const base = nfc(splitExt(nfc(fileName))[0]);
+    const seg = base.split('_');
+    if (seg.length < 3) return { ok: false, reason: `밑줄(_)로 나뉜 세 부분이 필요해요 (지금 ${seg.length}부분)` };
+    const dirAt = seg.findIndex(x => DIR_FROM_KO[x.trim()]);
+    if (dirAt >= 0 && dirAt !== seg.length - 2) {
+      return { ok: false, reason: dirAt === seg.length - 1 ? '방향 뒤에 넘버가 없어요' : `방향(${seg[dirAt].trim()}) 뒤에는 넘버만 와야 해요` };
+    }
+    const num = seg.pop().trim(), dirWord = seg.pop().trim(), part = seg.join('_').trim();
+    if (!part) return { ok: false, reason: '파츠 이름이 비어 있어요' };
+    if (!DIR_FROM_KO[dirWord]) return { ok: false, reason: `방향 "${dirWord}" → 정면/후면/좌측/우측 중 하나여야 해요` };
+    if (!/^\d+$/.test(num)) return { ok: false, reason: `넘버 "${num}" → 숫자만 쓸 수 있어요` };
+    return { ok: true, part, dir: DIR_FROM_KO[dirWord], num: parseInt(num, 10) };
   }
+  const makeName = (part, dir, num, ext) => `${nfc(part)}_${DIR_TO_KO[dir]}_${num}${ext || '.png'}`;
+
+  /** 양식이 틀린 파일의 바꿀 이름 추측 (팝업 기본값) */
+  const GUESS_DIR = [
+    ['down', ['정면', '앞', 'front', 'down', 'south']], ['up', ['후면', '뒤', 'back', 'up', 'north', 'rear']],
+    ['left', ['좌측', '왼', '좌', 'left', 'west']], ['right', ['우측', '오른', '우', 'right', 'east']]
+  ];
+  const PART_WORDS = ['앞머리', '뒷머리', '옆머리', '앞치마', '오른손', '왼손'];
+  function guessName(fileName) {
+    const base = nfc(splitExt(nfc(fileName))[0]);
+    const low = base.toLowerCase();
+    const knownParts = [...new Set([...P.parts.map(p => p.name), ...PART_WORDS, ...PRESETS])].sort((a, b) => b.length - a.length);
+    let part = knownParts.find(n => low.includes(n.toLowerCase())) || '';
+    let rest = part ? low.split(part.toLowerCase()).join(' ') : low;
+    const tokens = rest.split(/[^a-z0-9가-힣]+/).filter(Boolean);
+    let dir = '';
+    for (const [d, words] of GUESS_DIR) {
+      if (words.some(w => (w.length >= 2 && rest.includes(w)) || tokens.includes(w))) { dir = d; break; }
+    }
+    const nm = low.match(/(\d+)(?!.*\d)/);
+    const num = nm ? String(parseInt(nm[1], 10)) : '';
+    if (!part) {
+      const first = base.split(/[_\-\s.]+/).filter(Boolean)[0] || '';
+      if (first && !/^\d+$/.test(first) && !GUESS_DIR.some(([, ws]) => ws.includes(first.toLowerCase()))) part = first;
+    }
+    return { part, dir, num };
+  }
+
+  const findPartByName = name => P.parts.find(p => nfc(p.name).toLowerCase() === nfc(name).toLowerCase());
+  const numOf = id => { const r = P.images[id] && parseName(P.images[id].name); return r && r.ok ? r.num : null; };
+
+  /** 양식에 맞는 파일 배치. items: [{ rec, part, dir, num }] */
+  function placeFiles(items) {
+    const sid = ui.stateId;
+    const created = [], partsTouched = new Set();
+    let replaced = 0;
+    mutate(() => {
+      registerImages(items.map(i => i.rec));
+      for (const it of items) {
+        let part = findPartByName(it.part);
+        if (!part) {
+          part = { id: 'p_' + uid(), name: nfc(it.part), visible: true, x: 0, y: 0, frames: {} };
+          P.parts.splice(created.length, 0, part);
+          created.push(part.name);
+        }
+        partsTouched.add(part.id);
+        const arr = sector(part, sid, it.dir);
+        const same = arr.findIndex(id => P.images[id] && nfc(P.images[id].name) === nfc(it.rec.name));
+        if (same >= 0) { arr[same] = it.rec.id; replaced++; }
+        else arr.push(it.rec.id);
+      }
+      // 넘버 순서로 정렬 (양식에 맞는 프레임끼리. 양식 밖 프레임은 뒤에 그대로)
+      for (const pid of partsTouched) {
+        const part = getPart(pid);
+        for (const d of DIRS) {
+          const arr = part.frames[sid] && part.frames[sid][d];
+          if (!arr || arr.length < 2) continue;
+          const named = arr.filter(id => numOf(id) !== null).sort((a, b) => numOf(a) - numOf(b));
+          const other = arr.filter(id => numOf(id) === null);
+          arr.splice(0, arr.length, ...named, ...other);
+        }
+      }
+      if (!getPart(ui.partId) || !partsTouched.has(ui.partId)) ui.partId = [...partsTouched][0];
+    });
+    const st = getState(sid);
+    let msg = `${items.length}장을 '${st.name}' 상태의 파츠 ${partsTouched.size}개에 넣었어요`;
+    if (created.length) msg += ` · 새 파츠: ${created.join(', ')}`;
+    if (replaced) msg += ` · 같은 이름 ${replaced}장은 교체`;
+    toast(msg, 4500);
+  }
+
+  async function bulkAdd(fileList) {
+    const all = [...fileList];
+    const recs = await readImages(all);
+    const notImages = all.filter(f => !recs.some(r => r.name === f.name)).map(f => f.name);
+    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
+    const good = [], bad = [];
+    for (const rec of recs) {
+      const r = parseName(rec.name);
+      if (r.ok) good.push({ rec, part: r.part, dir: r.dir, num: r.num });
+      else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
+    }
+    // 같은 파츠·방향·넘버가 한 번에 두 개 들어오면 뒤의 것을 문제로 돌림
+    const seen = new Set();
+    for (let i = good.length - 1; i >= 0; i--) {
+      const g = good[i], key = `${nfc(g.part).toLowerCase()}|${g.dir}|${g.num}`;
+      if (seen.has(key)) { bad.unshift({ rec: g.rec, reason: '같은 파츠·방향·넘버 파일이 이미 있어요', guess: { part: g.part, dir: g.dir, num: '' } }); good.splice(i, 1); }
+      seen.add(key);
+    }
+    if (good.length) placeFiles(good);
+    if (bad.length) openRenameDialog(bad, good.length, notImages);
+    else if (notImages.length) toast(`이미지가 아닌 파일 ${notImages.length}개는 건너뛰었어요`, 4000);
+  }
+
+  // ── 양식 오류 팝업 ──────────────────────────────────────
+  const renameDlg = $('#renameDlg');
+  let renameRows = [];
+  function openRenameDialog(bad, placedCount, notImages) {
+    renameRows = bad;
+    // 추측한 이름이 이미 있는 프레임이나 다른 줄과 겹치면 넘버를 비우고 다음 번호로 매기기
+    const taken = existingNames();
+    for (const r of bad) {
+      const s = rowState(r);
+      if (s.ok && taken.has(s.newName.toLowerCase())) r.guess.num = '';
+      else if (s.ok) taken.add(s.newName.toLowerCase());
+    }
+    autoNumber(false);
+    $('#rnTitle').textContent = `양식에 맞지 않는 파일 ${bad.length}개`;
+    $('#rnIntro').innerHTML = (placedCount ? `양식에 맞는 <b>${placedCount}장</b>은 넣었어요. ` : '') +
+      `아래 파일은 <b>${esc(FORMAT_TEXT)}</b> 양식이 아니라서 <b>넣지 않았어요</b>. ` +
+      `어떻게 이름을 바꿀지 정하면 그 이름으로 '${esc(getState(ui.stateId).name)}' 상태에 넣어 드려요.`;
+    $('#rnNotImages').hidden = !notImages.length;
+    $('#rnNotImages').textContent = notImages.length ? `이미지가 아니라 제외: ${notImages.join(', ')}` : '';
+    $('#rnParts').innerHTML = [...new Set([...P.parts.map(p => p.name), ...PRESETS])].map(n => `<option value="${esc(n)}">`).join('');
+    renderRenameRows();
+    renameDlg.showModal();
+  }
+  function existingNames() {
+    const set = new Set();
+    for (const p of P.parts) for (const d of DIRS) {
+      for (const id of (p.frames[ui.stateId] && p.frames[ui.stateId][d]) || []) {
+        const im = P.images[id];
+        if (im) set.add(nfc(im.name).toLowerCase());
+      }
+    }
+    return set;
+  }
+  function rowState(r) {
+    const part = nfc(r.guess.part || ''), dir = r.guess.dir, num = String(r.guess.num || '').trim();
+    const ok = !!part && !!DIR_TO_KO[dir] && /^\d+$/.test(num);
+    const newName = ok ? makeName(part, dir, parseInt(num, 10), splitExt(r.rec.name)[1]) : '';
+    return { ok, part, dir, num, newName, replaces: ok && existingNames().has(newName.toLowerCase()) };
+  }
+  function renderRenameRows() {
+    $('#rnRows').innerHTML = renameRows.map((r, i) => {
+      const s = rowState(r);
+      return `<tr data-i="${i}" class="${r.skip ? 'skip' : s.ok ? '' : 'incomplete'}">
+        <td><input type="checkbox" data-f="use" ${r.skip ? '' : 'checked'} aria-label="이 파일 넣기"></td>
+        <td><img class="rn-thumb" src="${r.rec.data}" alt=""></td>
+        <td class="rn-old"><span class="rn-name" title="${esc(r.rec.name)}">${esc(r.rec.name)}</span><small>${esc(r.reason)}</small></td>
+        <td><input type="text" data-f="part" list="rnParts" value="${esc(r.guess.part || '')}" placeholder="파츠이름" aria-label="파츠 이름"></td>
+        <td><select data-f="dir" aria-label="방향"><option value="">방향</option>${DIRS.map(d => `<option value="${d}" ${r.guess.dir === d ? 'selected' : ''}>${DIR_TO_KO[d]}</option>`).join('')}</select></td>
+        <td><input type="number" data-f="num" min="0" value="${esc(r.guess.num || '')}" placeholder="넘버" aria-label="넘버"></td>
+        <td class="rn-new">${newCell(s)}</td>
+      </tr>`;
+    }).join('');
+    updateRenameFooter();
+  }
+  function newCell(s) {
+    if (!s.ok) return '<span class="need">빈칸을 채워 주세요</span>';
+    return `→ <b>${esc(s.newName)}</b>` + (s.replaces ? '<span class="replace">같은 이름의 기존 프레임을 교체해요</span>' : '');
+  }
+  function updateRenameFooter() {
+    const use = renameRows.filter(r => !r.skip);
+    const ready = use.filter(r => rowState(r).ok).length;
+    $('#rnGo').textContent = `이름 바꿔서 넣기 (${ready}개)`;
+    $('#rnGo').disabled = !ready;
+    $('#rnZip').disabled = !ready;
+    const missing = use.length - ready;
+    $('#rnWarn').textContent = missing ? `빈칸이 남은 ${missing}개는 넣지 않아요` : '';
+    // 이름 중복 경고
+    const names = use.map(r => rowState(r)).filter(s => s.ok).map(s => s.newName);
+    const dup = names.filter((n, i) => names.indexOf(n) !== i);
+    if (dup.length) $('#rnWarn').textContent = `같은 이름이 있어요: ${[...new Set(dup)].join(', ')} (넘버를 바꿔 주세요)`;
+    $('#rnGo').disabled = !ready || dup.length > 0;
+  }
+  function refreshRow(tr) {
+    const r = renameRows[+tr.dataset.i];
+    const s = rowState(r);
+    tr.className = r.skip ? 'skip' : s.ok ? '' : 'incomplete';
+    $('.rn-new', tr).innerHTML = newCell(s);
+    updateRenameFooter();
+  }
+  function autoNumber(force) {
+    const used = {};
+    // 이미 들어있는 프레임의 넘버를 피해서 이어 매기기
+    for (const p of P.parts) for (const d of DIRS) {
+      const arr = (p.frames[ui.stateId] && p.frames[ui.stateId][d]) || [];
+      const key = `${nfc(p.name).toLowerCase()}|${d}`;
+      used[key] = Math.max(0, ...arr.map(numOf).filter(n => n !== null));
+    }
+    for (const r of renameRows) {
+      if (!r.guess.part || !r.guess.dir) continue;
+      const key = `${nfc(r.guess.part).toLowerCase()}|${r.guess.dir}`;
+      if (force || !/^\d+$/.test(String(r.guess.num || ''))) r.guess.num = String((used[key] || 0) + 1);
+      used[key] = Math.max(used[key] || 0, parseInt(r.guess.num, 10));
+    }
+  }
+  $('#rnRows').addEventListener('input', e => {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    const r = renameRows[+tr.dataset.i];
+    const f = e.target.dataset.f;
+    if (f === 'use') r.skip = !e.target.checked;
+    else r.guess[f] = e.target.value;
+    refreshRow(tr);
+  });
+  $('#rnRows').addEventListener('change', e => {
+    if (e.target.dataset.f === 'dir' || e.target.dataset.f === 'part') {
+      const tr = e.target.closest('tr');
+      const r = renameRows[+tr.dataset.i];
+      if (!/^\d+$/.test(String(r.guess.num || ''))) { autoNumber(false); renderRenameRows(); }
+    }
+  });
+  $('#rnApplyAll').addEventListener('click', () => {
+    const part = $('#rnAllPart').value.trim(), dir = $('#rnAllDir').value;
+    if (!part && !dir) { toast('파츠 이름이나 방향을 먼저 골라 주세요'); return; }
+    for (const r of renameRows) {
+      if (r.skip) continue;
+      if (part) r.guess.part = part;
+      if (dir) r.guess.dir = dir;
+    }
+    autoNumber(true);
+    renderRenameRows();
+  });
+  $('#rnAutoNum').addEventListener('click', () => { autoNumber(true); renderRenameRows(); });
+  $('#rnSkip').addEventListener('click', () => { renameDlg.close(); toast(`${renameRows.length}개 파일은 넣지 않았어요`); renameRows = []; });
+  $('#rnGo').addEventListener('click', () => {
+    const items = [];
+    for (const r of renameRows) {
+      if (r.skip) continue;
+      const s = rowState(r);
+      if (!s.ok) continue;
+      r.rec.name = s.newName;
+      items.push({ rec: r.rec, part: s.part, dir: s.dir, num: parseInt(s.num, 10) });
+    }
+    if (!items.length) return;
+    renameDlg.close();
+    renameRows = [];
+    placeFiles(items);
+  });
+  $('#rnZip').addEventListener('click', () => {
+    const files = [];
+    for (const r of renameRows) {
+      if (r.skip) continue;
+      const s = rowState(r);
+      if (!s.ok) continue;
+      const b64 = r.rec.data.split(',')[1];
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      files.push({ name: s.newName, data: bytes });
+    }
+    if (files.length) download(new Blob([ZipMaker.makeZip(files)], { type: 'application/zip' }), 'renamed_files.zip');
+  });
 
   // ── 파츠 조작 ───────────────────────────────────────────
   function createPart(name) {
@@ -479,6 +684,7 @@
   $('#partPresets').innerHTML = PRESETS.map(n => `<button data-name="${n}" title="'${n}' 파츠 추가">+ ${n}</button>`).join('');
   $('#partPresets').addEventListener('click', e => { const b = e.target.closest('button'); if (b) addPart(b.dataset.name); });
   $('#btnAddPart').addEventListener('click', () => addPart());
+  $('#btnBulk').addEventListener('click', () => { fileTarget = 'bulk'; fileImages.click(); });
 
   // ── 렌더: 상태 탭 ───────────────────────────────────────
   const stateTabs = $('#stateTabs');
@@ -606,8 +812,9 @@
         <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
       </div>
       <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
-        <b>여러 장 한꺼번에 넣기</b> — 여기에 놓거나 클릭<br>
-        파일 이름의 front/back/left/right · 앞/뒤/왼/오 · idle/walk로 칸을 자동 분류해요
+        <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
+        <code>파츠이름_방향_넘버</code> 이름으로 알맞은 파츠·칸에 자동으로 들어가요<br>
+        (방향: 정면/후면/좌측/우측 · '${esc(st.name)}' 상태에 들어가요)
       </div>
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
   }
@@ -777,9 +984,7 @@
   document.addEventListener('dragover', e => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    $('#dropText').textContent = selPart()
-      ? `'${selPart().name}' 파츠에 파일 이름으로 자동 분류해 넣어요 (.json은 프로젝트 열기)`
-      : '새 파츠를 만들고 파일 이름으로 자동 분류해 넣어요 (.json은 프로젝트 열기)';
+    $('#dropText').textContent = `파일 이름(파츠이름_방향_넘버)을 보고 '${getState(ui.stateId).name}' 상태의 알맞은 칸에 넣어요 · .json은 프로젝트 열기`;
     overlay.hidden = false;
     clearTimeout(overlayTimer);
     overlayTimer = setTimeout(hideOverlay, 150);
@@ -1281,5 +1486,5 @@
   init();
 
   // 테스트/디버그용
-  window.__SPS = { get project() { return P; }, ui, play, loadSample, compose, frameCount, classify, runExport };
+  window.__SPS = { get project() { return P; }, ui, play, loadSample, compose, frameCount, parseName, guessName, runExport };
 })();

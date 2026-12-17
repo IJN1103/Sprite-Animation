@@ -44,6 +44,10 @@
           <h2 id="partsTitle">파츠 <small>레이어</small></h2>
           <button id="btnAddPart" class="primary sm">+ 파츠 추가</button>
         </div>
+        <button id="btnBulk" class="bulk-btn" title="파츠이름_방향_넘버 이름의 이미지를 한 번에 업로드">
+          <b>⬆ 파일 일괄 업로드</b>
+          <small><code>파츠이름_방향_넘버.png</code> · 방향: 정면/후면/좌측/우측</small>
+        </button>
         <div class="chips" id="partPresets" aria-label="빠른 파츠 추가"></div>
         <ol id="partList" class="part-list" aria-label="파츠 목록"></ol>
         <p class="hint">위에 있는 파츠가 앞(위)에 그려져요. 드래그하거나 ▲▼로 순서를 바꿀 수 있어요.</p>
@@ -189,8 +193,11 @@
         </ol>
         <h3>편리한 기능</h3>
         <ul>
-          <li>여러 장을 한꺼번에 파츠 편집 영역(또는 화면 아무 곳)에 놓으면 파일 이름의 <code>front/back/left/right</code>,
-            <code>앞/뒤/왼/오</code>, <code>idle/walk</code> 같은 단어로 칸을 자동 분류해요.</li>
+          <li><b>파일 일괄 업로드</b> — 파일 이름을 <code>파츠이름_방향_넘버.png</code>로 맞추면(방향: 정면/후면/좌측/우측)
+            여러 장을 한 번에 올려도 알맞은 파츠·칸에 넘버 순서대로 들어가요. 없는 파츠는 자동으로 만들어져요.
+            지금 선택된 상태(아이들/걷기 등)에 들어가니, 걷기 이미지는 상태 탭을 걷기로 바꾼 뒤 올리세요.</li>
+          <li>양식에 맞지 않는 파일은 넣지 않고, 어떤 파일이 왜 틀렸는지와 함께 이름을 바꿀 수 있는 창이 떠요.</li>
+          <li>같은 이름의 파일을 다시 올리면 기존 프레임을 새 파일로 교체해요 (수정본 반영할 때 편리).</li>
           <li>파츠마다 프레임 수가 달라도 돼요. 예: 옷 4장 + 눈 2장 → 각자 반복하며 합쳐져요.</li>
           <li>오른쪽이 비면 왼쪽을 반전, 걷기가 비면 아이들 이미지를 대신 써요 (캔버스 설정에서 끌 수 있어요).</li>
           <li>상태 탭의 <b>+</b>로 공격·점프 등 상태를 추가하고 단축키를 지정하면 조작 테스트에서 눌러볼 수 있어요.</li>
@@ -201,6 +208,36 @@
       </div>
       <div class="dlg-actions"><button class="primary">닫기</button></div>
     </form>
+  </dialog>
+
+  <dialog id="renameDlg" class="dlg wide" aria-labelledby="rnTitle">
+    <div class="dlg-body">
+      <h2 id="rnTitle">양식에 맞지 않는 파일</h2>
+      <p id="rnIntro" class="rn-intro"></p>
+      <p class="rn-format">양식: <code>파츠이름_방향_넘버.png</code> &nbsp;예) <code>머리_정면_1.png</code>, <code>옆머리_좌측_2.png</code></p>
+      <p id="rnNotImages" class="rn-warn-line" hidden></p>
+      <div class="rn-bulk">
+        <span>체크한 파일에 한꺼번에:</span>
+        <input type="text" id="rnAllPart" list="rnParts" placeholder="파츠이름" aria-label="한꺼번에 지정할 파츠 이름">
+        <select id="rnAllDir" aria-label="한꺼번에 지정할 방향"><option value="">방향</option><option value="down">정면</option><option value="up">후면</option><option value="left">좌측</option><option value="right">우측</option></select>
+        <button type="button" id="rnApplyAll" class="sm">적용</button>
+        <button type="button" id="rnAutoNum" class="sm" title="파츠·방향별로 1부터(이미 있는 넘버 다음부터) 다시 매기기">넘버 자동 매기기</button>
+      </div>
+      <datalist id="rnParts"></datalist>
+      <div class="rn-table-wrap">
+        <table class="rn-table">
+          <thead><tr><th>넣기</th><th></th><th>원래 파일 이름 · 문제</th><th>파츠이름</th><th>방향</th><th>넘버</th><th>바뀔 이름</th></tr></thead>
+          <tbody id="rnRows"></tbody>
+        </table>
+      </div>
+      <p class="hint">사이트 안에서만 이름이 바뀌어 들어가요. 원본 파일 이름도 고치고 싶으면 <b>바뀐 이름으로 받기</b>를 눌러 ZIP으로 받으세요.</p>
+      <div class="dlg-actions rn-actions">
+        <span id="rnWarn" class="rn-warn"></span>
+        <button type="button" id="rnZip" class="ghost-dark">바뀐 이름으로 받기 (ZIP)</button>
+        <button type="button" id="rnSkip">넣지 않고 닫기</button>
+        <button type="button" id="rnGo" class="primary">이름 바꿔서 넣기</button>
+      </div>
+    </div>
   </dialog>
 
   <input type="file" id="fileOpen" accept=".json,application/json" hidden>
