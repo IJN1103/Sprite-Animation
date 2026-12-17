@@ -137,7 +137,7 @@ label.check { color: var(--text); }
   width: 30px; height: 30px; border-radius: 6px; flex: none; image-rendering: pixelated; object-fit: contain;
   background: repeating-conic-gradient(#eef2f8 0 25%, #fff 0 50%) 0 0 / 8px 8px; border: 1px solid var(--border);
 }
-.part-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.part-name { flex: 1; min-width: 3.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .part-count { font-size: 11px; color: var(--muted); }
 .part-item button { border: none; background: transparent; padding: 3px; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; }
 .part-item button svg { width: 14px; height: 14px; }
@@ -344,3 +344,13 @@ label.check { color: var(--text); }
 .base-dir small { display: block; font-size: 11px; color: var(--muted); text-align: center; }
 .frames.mini { min-height: 52px; padding: 4px; gap: 4px; justify-content: center; border-radius: 8px; }
 .frames.mini .thumb { width: 44px; height: 44px; }
+
+/* 숨김 규칙 */
+.hide-rules { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.hr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hr-line em { font-style: normal; opacity: .7; }
+.hr-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 999px; background: #fff3e6; border: 1px solid #f3c99a; color: #9a4d00; font-weight: 600; }
+.hr-chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1; }
+#hrAdd { font-size: 12px; padding: 3px 6px; max-width: 170px; }
+.hid-note { margin: 0 0 6px; padding: 6px 10px; border-radius: 8px; background: #fff3e6; color: #9a4d00; }
+.hid-by { flex: none; font-size: 10.5px; font-weight: 700; color: #9a4d00; background: #fff3e6; border: 1px solid #f3c99a; border-radius: 4px; padding: 0 4px; line-height: 15px; cursor: help; }

@@ -125,9 +125,20 @@
     }
     return { ids: [], flip: false, via: null };
   }
+  // 숨김 규칙: 어떤 파츠의 모양(variant)이 hides에 다른 파츠(·모양)를 적어 두면, 그 모양이 쓰일 때 대상 파츠를 최종본에서 뺌
+  // hides: [{ part: 파츠id, v: 모양번호(0 = 모든 모양) }]
+  function hiddenBy(p) {
+    for (const q of P.parts) {
+      if (q === p || !q.visible) continue;
+      const hides = activeV(q).hides;
+      if (hides && hides.some(h => h.part === p.id && (!h.v || h.v === p.active))) return q;
+    }
+    return null;
+  }
+  const shown = p => p.visible && !hiddenBy(p);
   function frameCount(sid, dir) {
     let n = 0;
-    for (const p of P.parts) if (p.visible) n = Math.max(n, partFrames(p, sid, dir).ids.length);
+    for (const p of P.parts) if (shown(p)) n = Math.max(n, partFrames(p, sid, dir).ids.length);
     return n;
   }
   const comp = document.createElement('canvas');
@@ -139,7 +150,7 @@
     c.imageSmoothingEnabled = false;
     for (let i = P.parts.length - 1; i >= 0; i--) {
       const p = P.parts[i];
-      if (!p.visible) continue;
+      if (!shown(p)) continue;
       const { ids, flip } = partFrames(p, sid, dir);
       if (!ids.length) continue;
       const im = getImg(ids[idx % ids.length]);
@@ -842,10 +853,11 @@
     }
     partList.innerHTML = P.parts.map((p, i) => {
       const src = firstImageOf(p);
-      return `<li class="part-item${p.id === ui.partId ? ' selected' : ''}${p.visible ? '' : ' hidden-part'}" draggable="true" data-id="${p.id}" tabindex="0" aria-selected="${p.id === ui.partId}">
+      const by = p.visible ? hiddenBy(p) : null;
+      return `<li class="part-item${p.id === ui.partId ? ' selected' : ''}${p.visible && !by ? '' : ' hidden-part'}" draggable="true" data-id="${p.id}" tabindex="0" aria-selected="${p.id === ui.partId}">
         <span class="drag-handle" aria-hidden="true">⋮⋮</span>
         ${src ? `<img class="part-thumb" src="${src}" alt="">` : '<span class="part-thumb"></span>'}
-        <span class="part-name">${esc(p.name)}</span>
+        <span class="part-name">${esc(p.name)}</span>${by ? `<small class="hid-by" title="'${esc(by.name)}' 모양 ${by.active} 때문에 최종본에서 빠져 있어요">숨김</small>` : ''}
         ${p.variants.length > 1 ? `<button data-act="cyc" class="var-badge" title="모양 바꾸기 (${p.variants.map(v => v.num).join(', ')})" aria-label="모양 바꾸기, 지금 ${p.active}">#${p.active}</button>` : ''}
         <span class="part-count" title="전체 이미지 수">${totalFrames(p)}</span>
         <button data-act="vis" title="${p.visible ? '숨기기' : '보이기'}" aria-label="${p.visible ? '숨기기' : '보이기'}">${p.visible ? ICON.eye : ICON.eyeOff}</button>
@@ -864,10 +876,10 @@
       const act = btn.dataset.act;
       if (act === 'cyc') {
         const p = P.parts[idx], i = p.variants.findIndex(v => v.num === p.active);
-        mutate(() => { p.active = p.variants[(i + 1) % p.variants.length].num; }, { editor: id === ui.partId });
+        mutate(() => { p.active = p.variants[(i + 1) % p.variants.length].num; });
         return;
       }
-      if (act === 'vis') mutate(() => { P.parts[idx].visible = !P.parts[idx].visible; }, { editor: id === ui.partId });
+      if (act === 'vis') mutate(() => { P.parts[idx].visible = !P.parts[idx].visible; });
       if (act === 'up' && idx > 0) mutate(() => { P.parts.splice(idx - 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
       if (act === 'down' && idx < P.parts.length - 1) mutate(() => { P.parts.splice(idx + 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
       return;
@@ -1053,6 +1065,7 @@
         <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button></div>
         ${p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
       </div>
+      ${renderHideRules(p)}
       <div class="state-pill">편집 중인 애니메이션:
         <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}${s.still ? ' (정지)' : ''}</button>`).join('')}</div>
       </div>
@@ -1063,6 +1076,23 @@
       </div>
       ${st.still ? '' : renderBaseStrip(p)}
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
+  }
+  function renderHideRules(p) {
+    const v = activeV(p);
+    const rules = (v.hides || []).filter(h => getPart(h.part));
+    const by = p.visible ? hiddenBy(p) : null;
+    const others = P.parts.filter(q => q !== p);
+    const has = (id, n) => rules.some(h => h.part === id && (h.v || 0) === n);
+    const opts = others.map(q => `<optgroup label="${esc(q.name)}">
+        ${has(q.id, 0) ? '' : `<option value="${q.id}|0">${esc(q.name)} (모든 모양)</option>`}
+        ${q.variants.filter(x => !has(q.id, x.num)).map(x => `<option value="${q.id}|${x.num}">${esc(q.name)} 모양 ${x.num}</option>`).join('')}
+      </optgroup>`).join('');
+    return `<div class="hide-rules">
+      ${by ? `<p class="hid-note">지금 <b>${esc(by.name)}</b> 모양 ${by.active} 때문에 이 파츠는 최종본에서 빠져 있어요.</p>` : ''}
+      <div class="hr-line"><span>모양 ${v.num}일 때 숨길 파츠:</span>
+        ${rules.map((h, i) => { const q = getPart(h.part); return `<span class="hr-chip">${esc(q.name)} ${h.v ? h.v : '(전체)'}<button data-act="hrdel" data-k="${(v.hides || []).indexOf(h)}" aria-label="${esc(q.name)} 숨김 규칙 삭제">×</button></span>`; }).join('') || '<em>없음</em>'}
+        ${others.length ? `<select id="hrAdd" aria-label="숨길 파츠 추가"><option value="">+ 숨길 파츠</option>${opts}</select>` : ''}
+      </div></div>`;
   }
   // 애니메이션 편집 중에 보이는 '기본(정지)' 이미지 줄 — Ctrl+드래그로 아래 칸에 복사
   function renderBaseStrip(p) {
@@ -1136,6 +1166,8 @@
       mutate(() => { p.variants = p.variants.filter(x => x !== v); p.active = p.variants[0].num; });
       return;
     }
+    const hd = t.closest('[data-act=hrdel]');
+    if (hd) { mutate(() => { activeV(p).hides.splice(+hd.dataset.k, 1); }); return; }
     const tab = t.closest('#edStates button');
     if (tab) { ui.stateId = tab.dataset.id; ui.t = 0; renderStates(); renderEditor(); return; }
     if (t.closest('#bulkDrop')) { fileTarget = 'bulk'; fileImages.click(); return; }
@@ -1178,6 +1210,18 @@
       changed(false);
     }
     if (e.target.id === 'edVis') mutate(() => { p.visible = e.target.checked; }, { editor: false });
+    if (e.target.id === 'hrAdd' && e.target.value) {
+      const [part, n] = e.target.value.split('|');
+      const v = activeV(p);
+      mutate(() => {
+        v.hides = v.hides || [];
+        // '모든 모양'을 고르면 같은 파츠의 개별 규칙은 정리
+        if (+n === 0) v.hides = v.hides.filter(h => h.part !== part);
+        v.hides.push({ part, v: +n });
+      });
+      const q = getPart(part);
+      toast(`'${p.name}' 모양 ${v.num}이(가) 쓰이면 '${q.name}'${+n ? ` 모양 ${n}` : ''}을(를) 숨겨요`);
+    }
   });
 
   // 프레임 드래그(순서 변경·칸 이동) + 파일 드롭
