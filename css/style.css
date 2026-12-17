@@ -321,3 +321,14 @@ label.check { color: var(--text); }
 .rn-actions { align-items: center; flex-wrap: wrap; }
 .rn-warn { flex: 1; color: #b7791f; font-size: 12.5px; }
 .rn-new .replace { display: block; color: #b7791f; font-size: 11.5px; }
+
+.rn-table input.n { width: 58px; }
+.rn-table input.anim { width: 90px; }
+.rn-bulk input.n { width: 96px; }
+.rn-bulk .sep { width: 1px; height: 20px; background: var(--border-strong); }
+.rn-new .static { display: block; color: var(--muted); font-size: 11.5px; }
+.var-badge { width: auto !important; padding: 0 6px !important; font-size: 11px; font-weight: 700; color: var(--primary-600) !important;
+  background: var(--primary-50) !important; border-radius: 6px !important; }
+.part-item.selected .var-badge { background: rgba(255,255,255,.22) !important; color: #fff !important; }
+.bulk-btn small + small { margin-top: -2px; }
+.bulk-btn code { word-break: keep-all; overflow-wrap: anywhere; background: none; padding: 0; color: var(--primary-600); }

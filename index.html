@@ -46,7 +46,8 @@
         </div>
         <button id="btnBulk" class="bulk-btn" title="파츠이름_방향_넘버 이름의 이미지를 한 번에 업로드">
           <b>⬆ 파일 일괄 업로드</b>
-          <small><code>파츠이름_방향_넘버.png</code> · 방향: 정면/후면/좌측/우측</small>
+          <small><code>파츠이름_방향_파츠넘버_애니이름_애니넘버.png</code></small>
+          <small>예) 머리_정면_1_걷기_1.png · 애니넘버를 빼면 정지 이미지</small>
         </button>
         <div class="chips" id="partPresets" aria-label="빠른 파츠 추가"></div>
         <ol id="partList" class="part-list" aria-label="파츠 목록"></ol>
@@ -193,9 +194,15 @@
         </ol>
         <h3>편리한 기능</h3>
         <ul>
-          <li><b>파일 일괄 업로드</b> — 파일 이름을 <code>파츠이름_방향_넘버.png</code>로 맞추면(방향: 정면/후면/좌측/우측)
-            여러 장을 한 번에 올려도 알맞은 파츠·칸에 넘버 순서대로 들어가요. 없는 파츠는 자동으로 만들어져요.
-            지금 선택된 상태(아이들/걷기 등)에 들어가니, 걷기 이미지는 상태 탭을 걷기로 바꾼 뒤 올리세요.</li>
+          <li><b>파일 일괄 업로드</b> — 파일 이름을 <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버.png</code>로 맞추면
+            여러 장을 한 번에 올려도 알맞은 칸에 들어가요.
+            <ul>
+              <li><b>방향</b>: 정면/후면/좌측/우측</li>
+              <li><b>파츠넘버</b>: 같은 파츠의 서로 다른 모양(예: 머리 1=단발, 2=장발). 파츠 편집에서 어떤 모양을 쓸지 고를 수 있어요.</li>
+              <li><b>애니메이션이름</b>: 아이들·걷기·공격 등. 없는 이름이면 애니메이션(상태)이 자동으로 추가돼요.</li>
+              <li><b>애니넘버</b>: 1, 2, 3… 순서로 재생돼요. 아예 빼면 애니 없는 정지 이미지로 취급해요.</li>
+            </ul>
+            없는 파츠·모양은 자동으로 만들어지고, 같은 이름의 파일을 다시 올리면 기존 프레임을 교체해요.</li>
           <li>양식에 맞지 않는 파일은 넣지 않고, 어떤 파일이 왜 틀렸는지와 함께 이름을 바꿀 수 있는 창이 떠요.</li>
           <li>같은 이름의 파일을 다시 올리면 기존 프레임을 새 파일로 교체해요 (수정본 반영할 때 편리).</li>
           <li>파츠마다 프레임 수가 달라도 돼요. 예: 옷 4장 + 눈 2장 → 각자 반복하며 합쳐져요.</li>
@@ -214,19 +221,25 @@
     <div class="dlg-body">
       <h2 id="rnTitle">양식에 맞지 않는 파일</h2>
       <p id="rnIntro" class="rn-intro"></p>
-      <p class="rn-format">양식: <code>파츠이름_방향_넘버.png</code> &nbsp;예) <code>머리_정면_1.png</code>, <code>옆머리_좌측_2.png</code></p>
+      <p class="rn-format">양식: <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버.png</code><br>
+        예) <code>머리_정면_1_걷기_1.png</code> (머리 모양1, 걷기 1번째 프레임) · <code>머리_정면_2_아이들.png</code> (머리 모양2, 애니 없는 정지 이미지)</p>
       <p id="rnNotImages" class="rn-warn-line" hidden></p>
       <div class="rn-bulk">
         <span>체크한 파일에 한꺼번에:</span>
         <input type="text" id="rnAllPart" list="rnParts" placeholder="파츠이름" aria-label="한꺼번에 지정할 파츠 이름">
         <select id="rnAllDir" aria-label="한꺼번에 지정할 방향"><option value="">방향</option><option value="down">정면</option><option value="up">후면</option><option value="left">좌측</option><option value="right">우측</option></select>
+        <input type="number" id="rnAllVariant" min="0" placeholder="파츠넘버" aria-label="한꺼번에 지정할 파츠넘버" class="n">
+        <input type="text" id="rnAllAnim" list="rnAnims" placeholder="애니메이션" aria-label="한꺼번에 지정할 애니메이션 이름">
         <button type="button" id="rnApplyAll" class="sm">적용</button>
-        <button type="button" id="rnAutoNum" class="sm" title="파츠·방향별로 1부터(이미 있는 넘버 다음부터) 다시 매기기">넘버 자동 매기기</button>
+        <span class="sep"></span>
+        <button type="button" id="rnAutoNum" class="sm" title="같은 파츠·방향·모양·애니메이션끼리 이어서 1, 2, 3… 매기기">애니넘버 자동 매기기</button>
+        <button type="button" id="rnNoAnim" class="sm" title="애니넘버를 모두 비워 정지 이미지로">애니넘버 모두 비우기</button>
       </div>
       <datalist id="rnParts"></datalist>
+      <datalist id="rnAnims"></datalist>
       <div class="rn-table-wrap">
         <table class="rn-table">
-          <thead><tr><th>넣기</th><th></th><th>원래 파일 이름 · 문제</th><th>파츠이름</th><th>방향</th><th>넘버</th><th>바뀔 이름</th></tr></thead>
+          <thead><tr><th>넣기</th><th></th><th>원래 파일 이름 · 문제</th><th>파츠이름</th><th>방향</th><th>파츠넘버</th><th>애니메이션</th><th>애니넘버</th><th>바뀔 이름</th></tr></thead>
           <tbody id="rnRows"></tbody>
         </table>
       </div>

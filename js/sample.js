@@ -68,6 +68,18 @@
     });
   }
 
+  // 모양 2: 금발 긴 머리
+  function hair2(dir) {
+    const H = '#e8b64c', HL = '#f6d88a';
+    return make(R => {
+      if (dir === 'up') { R(8, 4, 16, 15, C.out); R(9, 5, 14, 13, H); R(12, 6, 6, 1, HL); return; }
+      R(8, 3, 16, 5, C.out); R(9, 4, 14, 4, H); R(12, 5, 6, 1, HL);
+      if (dir === 'down') { R(8, 7, 3, 11, H); R(21, 7, 3, 11, H); }
+      if (dir === 'left') { R(16, 7, 8, 11, H); }
+      if (dir === 'right') { R(8, 7, 8, 11, H); }
+    });
+  }
+
   function sideHair(dir) {
     return make(R => {
       if (dir === 'down') { R(9, 7, 2, 6, C.hair); R(21, 7, 2, 6, C.hair); }
@@ -76,13 +88,13 @@
     });
   }
 
-  /** 파츠 데이터 반환: [{name, frames:{state:{dir:[dataURL]}}}] (앞쪽 레이어가 먼저) */
+  /** 파츠 데이터 반환: [{name, frames:{state:{dir:[dataURL]}}, variants?:[추가 모양 frames]}] (앞쪽 레이어가 먼저) */
   function build() {
     const D = ['down', 'up', 'left', 'right'];
     const per = fn => Object.fromEntries(D.map(d => [d, fn(d)]).filter(([, v]) => v.length));
     return [
       { name: '눈', frames: { idle: per(d => d === 'up' ? [] : [eyes(d, false), eyes(d, false), eyes(d, false), eyes(d, true)]) } },
-      { name: '머리', frames: { idle: per(d => [hair(d)]) } },
+      { name: '머리', frames: { idle: per(d => [hair(d)]) }, variants: [{ idle: per(d => [hair2(d)]) }] },
       { name: '옆머리', frames: { idle: per(d => d === 'right' ? [] : [sideHair(d)]) } },
       { name: '얼굴', frames: { idle: per(d => [face(d)]) } },
       { name: '옷', frames: {

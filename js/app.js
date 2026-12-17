@@ -58,10 +58,30 @@
   const getState = id => P.states.find(s => s.id === id) || P.states[0];
   const getPart = id => P.parts.find(p => p.id === id) || null;
   const selPart = () => getPart(ui.partId);
-  const sector = (part, sid, dir) => {
-    part.frames[sid] = part.frames[sid] || {};
-    part.frames[sid][dir] = part.frames[sid][dir] || [];
-    return part.frames[sid][dir];
+  // 파츠 = 모양(파츠 넘버)별 변형들의 묶음. 화면에는 선택된 모양(active)이 합성됨
+  function variantOf(part, num, create) {
+    let v = part.variants.find(x => x.num === num);
+    if (!v && create) {
+      v = { num, frames: {} };
+      part.variants.push(v);
+      part.variants.sort((a, b) => a.num - b.num);
+    }
+    return v || null;
+  }
+  function activeV(part) {
+    let v = variantOf(part, part.active);
+    if (!v) { v = part.variants[0] || variantOf(part, 1, true); part.active = v.num; }
+    return v;
+  }
+  const vf = part => activeV(part).frames;
+  function forEachId(p, fn) {
+    for (const v of p.variants) for (const s in v.frames) for (const d in v.frames[s]) v.frames[s][d].forEach(fn);
+  }
+  const sector = (part, sid, dir, v) => {
+    const f = (v || activeV(part)).frames;
+    f[sid] = f[sid] || {};
+    f[sid][dir] = f[sid][dir] || [];
+    return f[sid][dir];
   };
 
   // ── 이미지 캐시 ─────────────────────────────────────────
@@ -79,7 +99,7 @@
   }
   function waitImages() {
     const ids = new Set();
-    for (const p of P.parts) for (const s in p.frames) for (const d in p.frames[s]) p.frames[s][d].forEach(i => ids.add(i));
+    for (const p of P.parts) forEachId(p, i => ids.add(i));
     return Promise.all([...ids].map(id => {
       getImg(id);
       const im = imgCache.get(id);
@@ -89,7 +109,7 @@
 
   // ── 프레임 해석 / 합성 ──────────────────────────────────
   function partFrames(part, sid, dir, depth = 0) {
-    const f = part.frames[sid] || {};
+    const f = vf(part)[sid] || {};
     if (f[dir] && f[dir].length) return { ids: f[dir], flip: false, via: null };
     if (P.settings.mirror && (dir === 'left' || dir === 'right')) {
       const o = dir === 'left' ? 'right' : 'left';
@@ -208,7 +228,7 @@
   }
   function gcImages() {
     const used = new Set();
-    for (const p of P.parts) for (const s in p.frames) for (const d in p.frames[s]) p.frames[s][d].forEach(i => used.add(i));
+    for (const p of P.parts) forEachId(p, i => used.add(i));
     // 되돌리기 기록에서 참조하는 이미지도 유지
     for (const snap of [...undoStack, ...redoStack]) {
       const m = snap.match(/"img_[a-z0-9]+"/g);
@@ -228,7 +248,7 @@
   }
   function serialize() {
     const used = new Set();
-    for (const p of P.parts) for (const s in p.frames) for (const d in p.frames[s]) p.frames[s][d].forEach(i => used.add(i));
+    for (const p of P.parts) forEachId(p, i => used.add(i));
     const images = {};
     for (const id of used) if (P.images[id]) images[id] = P.images[id];
     return JSON.stringify({ app: 'sprite-parts-studio', version: 1, name: P.name, canvas: P.canvas, states: P.states,
@@ -245,7 +265,12 @@
       states: (d.states && d.states.length) ? d.states : base.states,
       images: d.images || {}
     };
-    P.parts.forEach(p => { p.frames = p.frames || {}; p.x = p.x || 0; p.y = p.y || 0; if (p.visible === undefined) p.visible = true; });
+    P.parts.forEach(p => {
+      if (!Array.isArray(p.variants)) { p.variants = [{ num: 1, frames: p.frames || {} }]; p.active = 1; }
+      delete p.frames;
+      if (!p.variants.some(v => v.num === p.active)) p.active = p.variants.length ? p.variants[0].num : 1;
+      p.x = p.x || 0; p.y = p.y || 0; if (p.visible === undefined) p.visible = true;
+    });
     imgCache.clear();
     undoStack = []; redoStack = [];
     ui.partId = P.parts[0] ? P.parts[0].id : null;
@@ -298,29 +323,172 @@
     toast(`${getPart(partId).name} · ${DIR_LABEL[dir]}에 ${recs.length}장 추가`);
   }
 
-  // ── 파일명 양식: 파츠이름_방향_넘버.png ─────────────────
+  // ── 파일명 양식: 파츠이름_방향_파츠넘버_애니메이션이름[_애니넘버].png ──
   const DIR_FROM_KO = { '정면': 'down', '후면': 'up', '좌측': 'left', '우측': 'right' };
   const DIR_TO_KO = { down: '정면', up: '후면', left: '좌측', right: '우측' };
-  const FORMAT_TEXT = '파츠이름_방향_넘버 (방향: 정면/후면/좌측/우측)';
-  const nfc = s => String(s).normalize('NFC').trim();
+  const FORMAT_TEXT = '파츠이름_방향_파츠넘버_애니메이션이름_애니넘버';
+  const nfc = s => String(s == null ? '' : s).normalize('NFC').trim();
+  const isNum = s => /^\d+$/.test(nfc(s));
   const splitExt = name => { const m = /(\.[^.]+)$/.exec(name); return m ? [name.slice(0, -m[1].length), m[1]] : [name, '.png']; };
 
-  /** 양식 검사: { ok, part, dir, num } 또는 { ok:false, reason } */
+  /** 양식 검사 → { ok, part, dir, variant, anim, animNum(null=정지) } 또는 { ok:false, reason } */
   function parseName(fileName) {
     const base = nfc(splitExt(nfc(fileName))[0]);
-    const seg = base.split('_');
-    if (seg.length < 3) return { ok: false, reason: `밑줄(_)로 나뉜 세 부분이 필요해요 (지금 ${seg.length}부분)` };
-    const dirAt = seg.findIndex(x => DIR_FROM_KO[x.trim()]);
-    if (dirAt >= 0 && dirAt !== seg.length - 2) {
-      return { ok: false, reason: dirAt === seg.length - 1 ? '방향 뒤에 넘버가 없어요' : `방향(${seg[dirAt].trim()}) 뒤에는 넘버만 와야 해요` };
-    }
-    const num = seg.pop().trim(), dirWord = seg.pop().trim(), part = seg.join('_').trim();
-    if (!part) return { ok: false, reason: '파츠 이름이 비어 있어요' };
-    if (!DIR_FROM_KO[dirWord]) return { ok: false, reason: `방향 "${dirWord}" → 정면/후면/좌측/우측 중 하나여야 해요` };
-    if (!/^\d+$/.test(num)) return { ok: false, reason: `넘버 "${num}" → 숫자만 쓸 수 있어요` };
-    return { ok: true, part, dir: DIR_FROM_KO[dirWord], num: parseInt(num, 10) };
+    const seg = base.split('_').map(x => x.trim());
+    if (seg.length < 4) return { ok: false, reason: `밑줄(_)로 나뉜 4~5부분이 필요해요 (지금 ${seg.length}부분)` };
+    const dirAt = seg.findIndex(x => DIR_FROM_KO[x]);
+    if (dirAt < 0) return { ok: false, reason: '방향(정면/후면/좌측/우측)이 없어요' };
+    const part = seg.slice(0, dirAt).join('_');
+    const rest = seg.slice(dirAt + 1);
+    if (!part) return { ok: false, reason: '맨 앞에 파츠 이름이 없어요' };
+    if (rest.length < 2) return { ok: false, reason: '방향 뒤에 파츠넘버와 애니메이션 이름이 필요해요' };
+    if (rest.length > 3) return { ok: false, reason: '애니 넘버 뒤에 다른 내용이 더 있어요 (애니메이션 이름에는 _를 쓸 수 없어요)' };
+    const [v, anim, an] = rest;
+    if (!isNum(v)) return { ok: false, reason: `파츠넘버 "${v}" → 숫자만 쓸 수 있어요` };
+    if (!anim) return { ok: false, reason: '애니메이션 이름이 비어 있어요' };
+    if (isNum(anim)) return { ok: false, reason: `애니메이션 이름 자리에 숫자 "${anim}"가 있어요` };
+    if (an !== undefined && !isNum(an)) return { ok: false, reason: `애니 넘버 "${an}" → 숫자만 쓸 수 있어요 (애니가 없으면 아예 빼세요)` };
+    return { ok: true, part, dir: DIR_FROM_KO[seg[dirAt]], variant: parseInt(v, 10), anim, animNum: an === undefined ? null : parseInt(an, 10) };
   }
-  const makeName = (part, dir, num, ext) => `${nfc(part)}_${DIR_TO_KO[dir]}_${num}${ext || '.png'}`;
+  const makeName = (part, dir, variant, anim, animNum, ext) =>
+    `${nfc(part)}_${DIR_TO_KO[dir]}_${variant}_${nfc(anim)}${animNum === null || animNum === '' || animNum === undefined ? '' : '_' + animNum}${ext || '.png'}`;
+
+  // 상태(애니메이션) 이름 찾기: 아이들/걷기는 영어·비슷한 말도 인식
+  const STATE_ALIAS = { idle: ['아이들', 'idle', '대기', '기본', 'stand'], walk: ['걷기', 'walk', '이동', 'move'] };
+  function findStateByName(name) {
+    const n = nfc(name).toLowerCase();
+    const s = P.states.find(x => nfc(x.name).toLowerCase() === n);
+    if (s) return s;
+    for (const id in STATE_ALIAS) if (STATE_ALIAS[id].includes(n)) return P.states.find(x => x.id === id) || null;
+    return null;
+  }
+
+  /** 프로젝트 안의 모든 프레임: { id, part, v, sid, dir, info(parseName) } */
+  function allFrames() {
+    const out = [];
+    for (const p of P.parts) for (const v of p.variants) for (const sid in v.frames) for (const dir in v.frames[sid]) {
+      for (const id of v.frames[sid][dir]) {
+        const im = P.images[id];
+        out.push({ id, part: p, v, sid, dir, name: im ? nfc(im.name) : '', info: im ? parseName(im.name) : { ok: false } });
+      }
+    }
+    return out;
+  }
+  const slotKey = (part, dir, variant, anim) => `${nfc(part).toLowerCase()}|${dir}|${variant}|${nfc(anim).toLowerCase()}`;
+
+  /** 같은 칸 안의 충돌 검사. items: [{ part, dir, variant, anim, animNum }] → Map(index → 이유) */
+  function groupProblems(items) {
+    const problems = new Map();
+    const groups = new Map();
+    items.forEach((it, i) => {
+      const k = slotKey(it.part, it.dir, it.variant, it.anim);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(i);
+    });
+    for (const idxs of groups.values()) {
+      const statics = idxs.filter(i => items[i].animNum === null);
+      const numbered = idxs.filter(i => items[i].animNum !== null);
+      if (statics.length && numbered.length) statics.forEach(i => problems.set(i, '같은 칸에 애니 넘버가 있는 파일이 있어요 (넘버를 붙이거나 빼서 통일해 주세요)'));
+      else if (statics.length > 1) statics.slice(1).forEach(i => problems.set(i, '애니 넘버 없는(정지) 파일이 같은 칸에 여러 개예요'));
+      const seen = new Map();
+      for (const i of numbered) {
+        const n = items[i].animNum;
+        if (seen.has(n)) problems.set(i, `애니 넘버 ${n}이(가) 겹쳐요`);
+        else seen.set(n, i);
+      }
+    }
+    return problems;
+  }
+
+  /** 양식에 맞는 파일 배치. items: [{ rec, part, dir, variant, anim, animNum }] */
+  function placeFiles(items) {
+    const created = [], newStates = [], newVariants = [], partsTouched = new Set(), stateCount = {};
+    let replaced = 0;
+    mutate(() => {
+      registerImages(items.map(i => i.rec));
+      const groups = new Map();
+      for (const it of items) {
+        let st = findStateByName(it.anim);
+        if (!st) {
+          st = { id: 's_' + uid(), name: nfc(it.anim), fps: 8, loop: false, key: '', builtin: false };
+          P.states.push(st);
+          newStates.push(st.name);
+        }
+        stateCount[st.id] = (stateCount[st.id] || 0) + 1;
+        let part = P.parts.find(p => nfc(p.name).toLowerCase() === nfc(it.part).toLowerCase());
+        if (!part) {
+          part = { id: 'p_' + uid(), name: nfc(it.part), visible: true, x: 0, y: 0, variants: [], active: it.variant };
+          P.parts.splice(created.length, 0, part);
+          created.push(part.name);
+        }
+        if (!variantOf(part, it.variant)) {
+          if (part.variants.length && !created.includes(part.name)) newVariants.push(`${part.name} ${it.variant}`);
+          variantOf(part, it.variant, true);
+        }
+        if (created.includes(part.name)) part.active = Math.min(part.active, it.variant);
+        partsTouched.add(part.id);
+        const k = [part.id, it.variant, st.id, it.dir].join('|');
+        if (!groups.has(k)) groups.set(k, { part, v: variantOf(part, it.variant), sid: st.id, dir: it.dir, items: [] });
+        groups.get(k).items.push(it);
+      }
+      for (const g of groups.values()) {
+        const arr = sector(g.part, g.sid, g.dir, g.v);
+        const stat = g.items.find(it => it.animNum === null);
+        if (stat) {
+          // 애니 넘버 없음 → 정지 이미지 1장으로 칸 전체를 교체
+          if (arr.length) replaced += arr.length;
+          arr.splice(0, arr.length, stat.rec.id);
+          continue;
+        }
+        for (const it of g.items) {
+          const same = arr.findIndex(id => P.images[id] && nfc(P.images[id].name).toLowerCase() === nfc(it.rec.name).toLowerCase());
+          if (same >= 0) { arr[same] = it.rec.id; replaced++; }
+          else arr.push(it.rec.id);
+        }
+        // 정지 이미지는 빼고, 애니 넘버 순으로 정렬 (양식 밖 프레임은 뒤에 그대로)
+        const info = id => P.images[id] ? parseName(P.images[id].name) : { ok: false };
+        const kept = arr.filter(id => !(info(id).ok && info(id).animNum === null));
+        replaced += arr.length - kept.length;
+        const named = kept.filter(id => info(id).ok).sort((a, b) => info(a).animNum - info(b).animNum);
+        const other = kept.filter(id => !info(id).ok);
+        arr.splice(0, arr.length, ...named, ...other);
+      }
+      if (!getPart(ui.partId) || !partsTouched.has(ui.partId)) ui.partId = [...partsTouched][0];
+      // 가장 많이 올린 애니메이션 상태를 보여 주기
+      const top = Object.entries(stateCount).sort((a, b) => b[1] - a[1])[0];
+      if (top) { ui.stateId = top[0]; ui.t = 0; }
+    });
+    let msg = `${items.length}장을 파츠 ${partsTouched.size}개에 넣었어요`;
+    if (created.length) msg += ` · 새 파츠: ${created.join(', ')}`;
+    if (newVariants.length) msg += ` · 새 모양: ${newVariants.join(', ')}`;
+    if (newStates.length) msg += ` · 새 애니메이션: ${newStates.join(', ')}`;
+    if (replaced) msg += ` · 기존 ${replaced}장 교체`;
+    toast(msg, 5000);
+  }
+
+  async function bulkAdd(fileList) {
+    const all = [...fileList];
+    const recs = await readImages(all);
+    const notImages = all.filter(f => !recs.some(r => r.name === f.name)).map(f => f.name);
+    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
+    let good = [];
+    const bad = [];
+    for (const rec of recs) {
+      const r = parseName(rec.name);
+      if (r.ok) good.push({ rec, ...r });
+      else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
+    }
+    const probs = groupProblems(good);
+    if (probs.size) {
+      good.forEach((g, i) => {
+        if (probs.has(i)) bad.push({ rec: g.rec, reason: probs.get(i), guess: { part: g.part, dir: g.dir, variant: String(g.variant), anim: g.anim, animNum: null } });
+      });
+      good = good.filter((g, i) => !probs.has(i));
+    }
+    if (good.length) placeFiles(good);
+    if (bad.length) openRenameDialog(bad, good.length, notImages);
+    else if (notImages.length) toast(`이미지가 아닌 파일 ${notImages.length}개는 건너뛰었어요`, 4000);
+  }
 
   /** 양식이 틀린 파일의 바꿀 이름 추측 (팝업 기본값) */
   const GUESS_DIR = [
@@ -334,157 +502,126 @@
     const knownParts = [...new Set([...P.parts.map(p => p.name), ...PART_WORDS, ...PRESETS])].sort((a, b) => b.length - a.length);
     let part = knownParts.find(n => low.includes(n.toLowerCase())) || '';
     let rest = part ? low.split(part.toLowerCase()).join(' ') : low;
+    // 애니메이션 이름
+    let anim = '';
+    const stNames = [...P.states.map(s => s.name), ...Object.values(STATE_ALIAS).flat()].sort((a, b) => b.length - a.length);
+    const hit = stNames.find(n => rest.includes(n.toLowerCase()));
+    if (hit) { const st = findStateByName(hit); anim = st ? st.name : hit; rest = rest.split(hit.toLowerCase()).join(' '); }
     const tokens = rest.split(/[^a-z0-9가-힣]+/).filter(Boolean);
     let dir = '';
     for (const [d, words] of GUESS_DIR) {
       if (words.some(w => (w.length >= 2 && rest.includes(w)) || tokens.includes(w))) { dir = d; break; }
     }
-    const nm = low.match(/(\d+)(?!.*\d)/);
-    const num = nm ? String(parseInt(nm[1], 10)) : '';
+    const nums = rest.match(/\d+/g) || [];
     if (!part) {
       const first = base.split(/[_\-\s.]+/).filter(Boolean)[0] || '';
-      if (first && !/^\d+$/.test(first) && !GUESS_DIR.some(([, ws]) => ws.includes(first.toLowerCase()))) part = first;
+      if (first && !isNum(first) && !GUESS_DIR.some(([, ws]) => ws.includes(first.toLowerCase()))) part = first;
     }
-    return { part, dir, num };
-  }
-
-  const findPartByName = name => P.parts.find(p => nfc(p.name).toLowerCase() === nfc(name).toLowerCase());
-  const numOf = id => { const r = P.images[id] && parseName(P.images[id].name); return r && r.ok ? r.num : null; };
-
-  /** 양식에 맞는 파일 배치. items: [{ rec, part, dir, num }] */
-  function placeFiles(items) {
-    const sid = ui.stateId;
-    const created = [], partsTouched = new Set();
-    let replaced = 0;
-    mutate(() => {
-      registerImages(items.map(i => i.rec));
-      for (const it of items) {
-        let part = findPartByName(it.part);
-        if (!part) {
-          part = { id: 'p_' + uid(), name: nfc(it.part), visible: true, x: 0, y: 0, frames: {} };
-          P.parts.splice(created.length, 0, part);
-          created.push(part.name);
-        }
-        partsTouched.add(part.id);
-        const arr = sector(part, sid, it.dir);
-        const same = arr.findIndex(id => P.images[id] && nfc(P.images[id].name) === nfc(it.rec.name));
-        if (same >= 0) { arr[same] = it.rec.id; replaced++; }
-        else arr.push(it.rec.id);
-      }
-      // 넘버 순서로 정렬 (양식에 맞는 프레임끼리. 양식 밖 프레임은 뒤에 그대로)
-      for (const pid of partsTouched) {
-        const part = getPart(pid);
-        for (const d of DIRS) {
-          const arr = part.frames[sid] && part.frames[sid][d];
-          if (!arr || arr.length < 2) continue;
-          const named = arr.filter(id => numOf(id) !== null).sort((a, b) => numOf(a) - numOf(b));
-          const other = arr.filter(id => numOf(id) === null);
-          arr.splice(0, arr.length, ...named, ...other);
-        }
-      }
-      if (!getPart(ui.partId) || !partsTouched.has(ui.partId)) ui.partId = [...partsTouched][0];
-    });
-    const st = getState(sid);
-    let msg = `${items.length}장을 '${st.name}' 상태의 파츠 ${partsTouched.size}개에 넣었어요`;
-    if (created.length) msg += ` · 새 파츠: ${created.join(', ')}`;
-    if (replaced) msg += ` · 같은 이름 ${replaced}장은 교체`;
-    toast(msg, 4500);
-  }
-
-  async function bulkAdd(fileList) {
-    const all = [...fileList];
-    const recs = await readImages(all);
-    const notImages = all.filter(f => !recs.some(r => r.name === f.name)).map(f => f.name);
-    if (!recs.length) { toast('이미지 파일이 없어요'); return; }
-    const good = [], bad = [];
-    for (const rec of recs) {
-      const r = parseName(rec.name);
-      if (r.ok) good.push({ rec, part: r.part, dir: r.dir, num: r.num });
-      else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
-    }
-    // 같은 파츠·방향·넘버가 한 번에 두 개 들어오면 뒤의 것을 문제로 돌림
-    const seen = new Set();
-    for (let i = good.length - 1; i >= 0; i--) {
-      const g = good[i], key = `${nfc(g.part).toLowerCase()}|${g.dir}|${g.num}`;
-      if (seen.has(key)) { bad.unshift({ rec: g.rec, reason: '같은 파츠·방향·넘버 파일이 이미 있어요', guess: { part: g.part, dir: g.dir, num: '' } }); good.splice(i, 1); }
-      seen.add(key);
-    }
-    if (good.length) placeFiles(good);
-    if (bad.length) openRenameDialog(bad, good.length, notImages);
-    else if (notImages.length) toast(`이미지가 아닌 파일 ${notImages.length}개는 건너뛰었어요`, 4000);
+    // 숫자가 2개 이상이면 첫째=파츠넘버, 마지막=애니넘버 / 1개면 애니넘버
+    let variant = '1', animNum = '';
+    if (nums.length >= 2) { variant = String(parseInt(nums[0], 10)); animNum = String(parseInt(nums[nums.length - 1], 10)); }
+    else if (nums.length === 1) animNum = String(parseInt(nums[0], 10));
+    return { part, dir, variant, anim: anim || getState(ui.stateId).name, animNum };
   }
 
   // ── 양식 오류 팝업 ──────────────────────────────────────
   const renameDlg = $('#renameDlg');
   let renameRows = [];
+  function existingNames() {
+    return new Set(allFrames().map(f => f.name.toLowerCase()).filter(Boolean));
+  }
   function openRenameDialog(bad, placedCount, notImages) {
     renameRows = bad;
-    // 추측한 이름이 이미 있는 프레임이나 다른 줄과 겹치면 넘버를 비우고 다음 번호로 매기기
+    // 추측한 이름이 이미 있는 프레임이나 다른 줄과 겹치면 애니 넘버를 다음 번호로
     const taken = existingNames();
     for (const r of bad) {
       const s = rowState(r);
-      if (s.ok && taken.has(s.newName.toLowerCase())) r.guess.num = '';
+      if (s.ok && taken.has(s.newName.toLowerCase()) && r.guess.animNum !== '') r.guess.animNum = null;
       else if (s.ok) taken.add(s.newName.toLowerCase());
     }
     autoNumber(false);
     $('#rnTitle').textContent = `양식에 맞지 않는 파일 ${bad.length}개`;
     $('#rnIntro').innerHTML = (placedCount ? `양식에 맞는 <b>${placedCount}장</b>은 넣었어요. ` : '') +
-      `아래 파일은 <b>${esc(FORMAT_TEXT)}</b> 양식이 아니라서 <b>넣지 않았어요</b>. ` +
-      `어떻게 이름을 바꿀지 정하면 그 이름으로 '${esc(getState(ui.stateId).name)}' 상태에 넣어 드려요.`;
+      `아래 파일은 <b>${esc(FORMAT_TEXT)}</b> 양식이 아니라서 <b>넣지 않았어요</b>. 어떻게 이름을 바꿀지 정하면 그 이름으로 넣어 드려요.`;
     $('#rnNotImages').hidden = !notImages.length;
     $('#rnNotImages').textContent = notImages.length ? `이미지가 아니라 제외: ${notImages.join(', ')}` : '';
     $('#rnParts').innerHTML = [...new Set([...P.parts.map(p => p.name), ...PRESETS])].map(n => `<option value="${esc(n)}">`).join('');
+    $('#rnAnims').innerHTML = P.states.map(s => `<option value="${esc(s.name)}">`).join('');
     renderRenameRows();
     renameDlg.showModal();
   }
-  function existingNames() {
-    const set = new Set();
-    for (const p of P.parts) for (const d of DIRS) {
-      for (const id of (p.frames[ui.stateId] && p.frames[ui.stateId][d]) || []) {
-        const im = P.images[id];
-        if (im) set.add(nfc(im.name).toLowerCase());
-      }
-    }
-    return set;
+  function rowItem(r) {
+    const g = r.guess;
+    return { part: nfc(g.part), dir: g.dir, variant: nfc(g.variant), anim: nfc(g.anim), animNum: g.animNum == null ? '' : nfc(g.animNum) };
   }
   function rowState(r) {
-    const part = nfc(r.guess.part || ''), dir = r.guess.dir, num = String(r.guess.num || '').trim();
-    const ok = !!part && !!DIR_TO_KO[dir] && /^\d+$/.test(num);
-    const newName = ok ? makeName(part, dir, parseInt(num, 10), splitExt(r.rec.name)[1]) : '';
-    return { ok, part, dir, num, newName, replaces: ok && existingNames().has(newName.toLowerCase()) };
+    const it = rowItem(r);
+    let err = '';
+    if (!it.part) err = '파츠이름을 적어 주세요';
+    else if (it.part.includes('_')) err = '파츠이름에 _를 쓸 수 없어요';
+    else if (!DIR_TO_KO[it.dir]) err = '방향을 골라 주세요';
+    else if (!isNum(it.variant)) err = '파츠넘버(숫자)를 적어 주세요';
+    else if (!it.anim) err = '애니메이션 이름을 적어 주세요';
+    else if (isNum(it.anim) || it.anim.includes('_')) err = '애니메이션 이름에는 숫자만 쓰거나 _를 쓸 수 없어요';
+    else if (it.animNum !== '' && !isNum(it.animNum)) err = '애니넘버는 숫자이거나 비워 두세요';
+    const ok = !err;
+    const animNum = it.animNum === '' ? null : parseInt(it.animNum, 10);
+    const newName = ok ? makeName(it.part, it.dir, parseInt(it.variant, 10), it.anim, animNum, splitExt(r.rec.name)[1]) : '';
+    return { ok, err, newName, item: ok ? { part: it.part, dir: it.dir, variant: parseInt(it.variant, 10), anim: it.anim, animNum } : null,
+      replaces: ok && existingNames().has(newName.toLowerCase()) };
+  }
+  function newCell(s) {
+    if (!s.ok) return `<span class="need">${esc(s.err)}</span>`;
+    return `→ <b>${esc(s.newName)}</b>` + (s.item.animNum === null ? '<span class="static">애니 없음(정지 이미지)</span>' : '') +
+      (s.replaces ? '<span class="replace">같은 이름의 기존 프레임을 교체해요</span>' : '');
   }
   function renderRenameRows() {
     $('#rnRows').innerHTML = renameRows.map((r, i) => {
-      const s = rowState(r);
+      const s = rowState(r), g = r.guess;
       return `<tr data-i="${i}" class="${r.skip ? 'skip' : s.ok ? '' : 'incomplete'}">
         <td><input type="checkbox" data-f="use" ${r.skip ? '' : 'checked'} aria-label="이 파일 넣기"></td>
         <td><img class="rn-thumb" src="${r.rec.data}" alt=""></td>
         <td class="rn-old"><span class="rn-name" title="${esc(r.rec.name)}">${esc(r.rec.name)}</span><small>${esc(r.reason)}</small></td>
-        <td><input type="text" data-f="part" list="rnParts" value="${esc(r.guess.part || '')}" placeholder="파츠이름" aria-label="파츠 이름"></td>
-        <td><select data-f="dir" aria-label="방향"><option value="">방향</option>${DIRS.map(d => `<option value="${d}" ${r.guess.dir === d ? 'selected' : ''}>${DIR_TO_KO[d]}</option>`).join('')}</select></td>
-        <td><input type="number" data-f="num" min="0" value="${esc(r.guess.num || '')}" placeholder="넘버" aria-label="넘버"></td>
+        <td><input type="text" data-f="part" list="rnParts" value="${esc(g.part || '')}" placeholder="파츠이름" aria-label="파츠 이름"></td>
+        <td><select data-f="dir" aria-label="방향"><option value="">방향</option>${DIRS.map(d => `<option value="${d}" ${g.dir === d ? 'selected' : ''}>${DIR_TO_KO[d]}</option>`).join('')}</select></td>
+        <td><input type="number" data-f="variant" min="0" value="${esc(g.variant || '')}" placeholder="파츠" aria-label="파츠넘버" class="n"></td>
+        <td><input type="text" data-f="anim" list="rnAnims" value="${esc(g.anim || '')}" placeholder="애니 이름" aria-label="애니메이션 이름" class="anim"></td>
+        <td><input type="number" data-f="animNum" min="0" value="${esc(g.animNum == null ? '' : g.animNum)}" placeholder="없음" aria-label="애니넘버 (비우면 정지 이미지)" class="n"></td>
         <td class="rn-new">${newCell(s)}</td>
       </tr>`;
     }).join('');
     updateRenameFooter();
   }
-  function newCell(s) {
-    if (!s.ok) return '<span class="need">빈칸을 채워 주세요</span>';
-    return `→ <b>${esc(s.newName)}</b>` + (s.replaces ? '<span class="replace">같은 이름의 기존 프레임을 교체해요</span>' : '');
+  function readyRows() {
+    return renameRows.map((r, i) => ({ r, i, s: rowState(r) })).filter(x => !x.r.skip && x.s.ok);
   }
   function updateRenameFooter() {
     const use = renameRows.filter(r => !r.skip);
-    const ready = use.filter(r => rowState(r).ok).length;
-    $('#rnGo').textContent = `이름 바꿔서 넣기 (${ready}개)`;
-    $('#rnGo').disabled = !ready;
-    $('#rnZip').disabled = !ready;
-    const missing = use.length - ready;
-    $('#rnWarn').textContent = missing ? `빈칸이 남은 ${missing}개는 넣지 않아요` : '';
-    // 이름 중복 경고
-    const names = use.map(r => rowState(r)).filter(s => s.ok).map(s => s.newName);
+    const ready = readyRows();
+    let warn = '';
+    const missing = use.length - ready.length;
+    if (missing) warn = `빈칸·오류가 남은 ${missing}개는 넣지 않아요`;
+    const names = ready.map(x => x.s.newName.toLowerCase());
     const dup = names.filter((n, i) => names.indexOf(n) !== i);
-    if (dup.length) $('#rnWarn').textContent = `같은 이름이 있어요: ${[...new Set(dup)].join(', ')} (넘버를 바꿔 주세요)`;
-    $('#rnGo').disabled = !ready || dup.length > 0;
+    // 이미 있는 프레임과 합쳐서 정지/애니 섞임 검사
+    const existing = allFrames().filter(f => f.info.ok).map(f => ({ ...f.info, name: f.name.toLowerCase() }));
+    const incoming = ready.map(x => x.s.item);
+    const replacedNames = new Set(names);
+    const merged = [...existing.filter(e => !replacedNames.has(e.name)), ...incoming];
+    const probs = groupProblems(merged);
+    const off = merged.length - incoming.length;
+    const rowProb = [...probs.keys()].filter(k => k >= off).map(k => [ready[k - off], probs.get(k)]);
+    let block = false;
+    if (dup.length) { warn = `같은 이름이 있어요: ${[...new Set(dup)].join(', ')} (애니 넘버를 바꿔 주세요)`; block = true; }
+    else if (rowProb.length) {
+      const [x, why] = rowProb[0];
+      // 정지 이미지가 기존 애니를 대체하는 건 허용 (칸 전체 교체)
+      if (!(x.s.item.animNum === null && /애니 넘버가 있는/.test(why))) { warn = `${x.r.rec.name}: ${why}`; block = true; }
+    }
+    $('#rnGo').textContent = `이름 바꿔서 넣기 (${ready.length}개)`;
+    $('#rnGo').disabled = !ready.length || block;
+    $('#rnZip').disabled = !ready.length;
+    $('#rnWarn').textContent = warn;
   }
   function refreshRow(tr) {
     const r = renameRows[+tr.dataset.i];
@@ -493,19 +630,28 @@
     $('.rn-new', tr).innerHTML = newCell(s);
     updateRenameFooter();
   }
+  /** 애니 넘버 매기기: force면 체크된 줄 전부, 아니면 null(자동 필요)인 줄만 */
   function autoNumber(force) {
     const used = {};
-    // 이미 들어있는 프레임의 넘버를 피해서 이어 매기기
-    for (const p of P.parts) for (const d of DIRS) {
-      const arr = (p.frames[ui.stateId] && p.frames[ui.stateId][d]) || [];
-      const key = `${nfc(p.name).toLowerCase()}|${d}`;
-      used[key] = Math.max(0, ...arr.map(numOf).filter(n => n !== null));
+    for (const f of allFrames()) {
+      if (!f.info.ok || f.info.animNum === null) continue;
+      const k = slotKey(f.info.part, f.info.dir, f.info.variant, f.info.anim);
+      used[k] = Math.max(used[k] || 0, f.info.animNum);
+    }
+    if (force) {
+      // 다시 매길 줄들이 차지하던 번호는 비움
+      for (const r of renameRows) if (!r.skip) {
+        const it = rowItem(r);
+        if (it.part && it.dir && isNum(it.variant) && it.anim) used[slotKey(it.part, it.dir, it.variant, it.anim)] = used[slotKey(it.part, it.dir, it.variant, it.anim)] || 0;
+      }
     }
     for (const r of renameRows) {
-      if (!r.guess.part || !r.guess.dir) continue;
-      const key = `${nfc(r.guess.part).toLowerCase()}|${r.guess.dir}`;
-      if (force || !/^\d+$/.test(String(r.guess.num || ''))) r.guess.num = String((used[key] || 0) + 1);
-      used[key] = Math.max(used[key] || 0, parseInt(r.guess.num, 10));
+      if (r.skip) continue;
+      const it = rowItem(r);
+      if (!it.part || !it.dir || !isNum(it.variant) || !it.anim) continue;
+      const k = slotKey(it.part, it.dir, parseInt(it.variant, 10), it.anim);
+      if (force || r.guess.animNum === null) r.guess.animNum = String((used[k] || 0) + 1);
+      if (isNum(r.guess.animNum)) used[k] = Math.max(used[k] || 0, parseInt(r.guess.animNum, 10));
     }
   }
   $('#rnRows').addEventListener('input', e => {
@@ -517,58 +663,41 @@
     else r.guess[f] = e.target.value;
     refreshRow(tr);
   });
-  $('#rnRows').addEventListener('change', e => {
-    if (e.target.dataset.f === 'dir' || e.target.dataset.f === 'part') {
-      const tr = e.target.closest('tr');
-      const r = renameRows[+tr.dataset.i];
-      if (!/^\d+$/.test(String(r.guess.num || ''))) { autoNumber(false); renderRenameRows(); }
-    }
-  });
   $('#rnApplyAll').addEventListener('click', () => {
-    const part = $('#rnAllPart').value.trim(), dir = $('#rnAllDir').value;
-    if (!part && !dir) { toast('파츠 이름이나 방향을 먼저 골라 주세요'); return; }
+    const vals = { part: $('#rnAllPart').value.trim(), dir: $('#rnAllDir').value, variant: $('#rnAllVariant').value.trim(), anim: $('#rnAllAnim').value.trim() };
+    if (!Object.values(vals).some(Boolean)) { toast('적용할 값을 하나 이상 골라 주세요'); return; }
     for (const r of renameRows) {
       if (r.skip) continue;
-      if (part) r.guess.part = part;
-      if (dir) r.guess.dir = dir;
+      for (const k in vals) if (vals[k]) r.guess[k] = vals[k];
     }
-    autoNumber(true);
     renderRenameRows();
   });
   $('#rnAutoNum').addEventListener('click', () => { autoNumber(true); renderRenameRows(); });
+  $('#rnNoAnim').addEventListener('click', () => {
+    for (const r of renameRows) if (!r.skip) r.guess.animNum = '';
+    renderRenameRows();
+  });
   $('#rnSkip').addEventListener('click', () => { renameDlg.close(); toast(`${renameRows.length}개 파일은 넣지 않았어요`); renameRows = []; });
   $('#rnGo').addEventListener('click', () => {
-    const items = [];
-    for (const r of renameRows) {
-      if (r.skip) continue;
-      const s = rowState(r);
-      if (!s.ok) continue;
-      r.rec.name = s.newName;
-      items.push({ rec: r.rec, part: s.part, dir: s.dir, num: parseInt(s.num, 10) });
-    }
+    const items = readyRows().map(({ r, s }) => { r.rec.name = s.newName; return { rec: r.rec, ...s.item }; });
     if (!items.length) return;
     renameDlg.close();
     renameRows = [];
     placeFiles(items);
   });
   $('#rnZip').addEventListener('click', () => {
-    const files = [];
-    for (const r of renameRows) {
-      if (r.skip) continue;
-      const s = rowState(r);
-      if (!s.ok) continue;
-      const b64 = r.rec.data.split(',')[1];
-      const bin = atob(b64);
+    const files = readyRows().map(({ r, s }) => {
+      const bin = atob(r.rec.data.split(',')[1]);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      files.push({ name: s.newName, data: bytes });
-    }
+      return { name: s.newName, data: bytes };
+    });
     if (files.length) download(new Blob([ZipMaker.makeZip(files)], { type: 'application/zip' }), 'renamed_files.zip');
   });
 
   // ── 파츠 조작 ───────────────────────────────────────────
   function createPart(name) {
-    const p = { id: 'p_' + uid(), name, visible: true, x: 0, y: 0, frames: {} };
+    const p = { id: 'p_' + uid(), name, visible: true, x: 0, y: 0, variants: [{ num: 1, frames: {} }], active: 1 };
     P.parts.unshift(p);
     return p;
   }
@@ -595,12 +724,13 @@
   const partList = $('#partList');
   function firstImageOf(p) {
     const order = [['idle', 'down'], ...P.states.flatMap(s => DIRS.map(d => [s.id, d]))];
-    for (const [s, d] of order) { const a = p.frames[s] && p.frames[s][d]; if (a && a.length && P.images[a[0]]) return P.images[a[0]].data; }
+    const f = vf(p);
+    for (const [s, d] of order) { const a = f[s] && f[s][d]; if (a && a.length && P.images[a[0]]) return P.images[a[0]].data; }
     return '';
   }
   function totalFrames(p) {
     let n = 0;
-    for (const s in p.frames) for (const d in p.frames[s]) n += p.frames[s][d].length;
+    forEachId(p, () => n++);
     return n;
   }
   function renderParts() {
@@ -614,6 +744,7 @@
         <span class="drag-handle" aria-hidden="true">⋮⋮</span>
         ${src ? `<img class="part-thumb" src="${src}" alt="">` : '<span class="part-thumb"></span>'}
         <span class="part-name">${esc(p.name)}</span>
+        ${p.variants.length > 1 ? `<button data-act="cyc" class="var-badge" title="모양 바꾸기 (${p.variants.map(v => v.num).join(', ')})" aria-label="모양 바꾸기, 지금 ${p.active}">#${p.active}</button>` : ''}
         <span class="part-count" title="전체 이미지 수">${totalFrames(p)}</span>
         <button data-act="vis" title="${p.visible ? '숨기기' : '보이기'}" aria-label="${p.visible ? '숨기기' : '보이기'}">${p.visible ? ICON.eye : ICON.eyeOff}</button>
         <button data-act="up" title="앞으로" aria-label="앞으로" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button>
@@ -629,6 +760,11 @@
     const idx = P.parts.findIndex(p => p.id === id);
     if (btn) {
       const act = btn.dataset.act;
+      if (act === 'cyc') {
+        const p = P.parts[idx], i = p.variants.findIndex(v => v.num === p.active);
+        mutate(() => { p.active = p.variants[(i + 1) % p.variants.length].num; }, { editor: id === ui.partId });
+        return;
+      }
       if (act === 'vis') mutate(() => { P.parts[idx].visible = !P.parts[idx].visible; }, { editor: id === ui.partId });
       if (act === 'up' && idx > 0) mutate(() => { P.parts.splice(idx - 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
       if (act === 'down' && idx < P.parts.length - 1) mutate(() => { P.parts.splice(idx + 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
@@ -742,7 +878,7 @@
       if (!confirm(`'${st.name}' 상태와 그 안의 이미지 배치를 삭제할까요?`)) return;
       mutate(() => {
         P.states = P.states.filter(s => s.id !== st.id);
-        P.parts.forEach(p => delete p.frames[st.id]);
+        P.parts.forEach(p => p.variants.forEach(v => delete v.frames[st.id]));
         ui.stateId = 'idle';
       });
     }
@@ -808,18 +944,22 @@
         <label title="파츠 이미지를 그릴 위치 (캔버스 왼쪽 위 기준)">위치 X <input type="number" id="edX" value="${p.x}" step="1"></label>
         <label>Y <input type="number" id="edY" value="${p.y}" step="1"></label>
       </div>
-      <div class="state-pill">편집 중인 상태:
+      <div class="state-pill">모양 (파츠넘버):
+        <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button></div>
+        ${p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
+      </div>
+      <div class="state-pill">편집 중인 애니메이션:
         <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
       </div>
       <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
         <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
-        <code>파츠이름_방향_넘버</code> 이름으로 알맞은 파츠·칸에 자동으로 들어가요<br>
-        (방향: 정면/후면/좌측/우측 · '${esc(st.name)}' 상태에 들어가요)
+        <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버</code><br>
+        이름을 보고 알맞은 파츠·모양·애니메이션·방향 칸에 자동으로 들어가요
       </div>
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
   }
   function renderSector(p, st, d) {
-    const arr = (p.frames[st.id] && p.frames[st.id][d]) || [];
+    const arr = (vf(p)[st.id] && vf(p)[st.id][d]) || [];
     let fb = '';
     if (!arr.length) {
       const r = partFrames(p, st.id, d);
@@ -863,6 +1003,21 @@
         ui.partId = P.parts[Math.min(i, P.parts.length - 1)] ? P.parts[Math.min(i, P.parts.length - 1)].id : null;
       });
       toast('파츠를 삭제했어요 (Ctrl+Z로 되돌리기)');
+      return;
+    }
+    const vb = t.closest('#edVariants button');
+    if (vb) {
+      if (vb.dataset.act === 'addv') {
+        mutate(() => { const n = Math.max(0, ...p.variants.map(v => v.num)) + 1; variantOf(p, n, true); p.active = n; });
+        toast(`'${p.name}'에 모양 ${p.active}을(를) 추가했어요`);
+      } else if (+vb.dataset.num !== p.active) mutate(() => { p.active = +vb.dataset.num; });
+      return;
+    }
+    if (t.closest('#edDelV')) {
+      const v = activeV(p);
+      let n = 0; for (const sid in v.frames) for (const d in v.frames[sid]) n += v.frames[sid][d].length;
+      if (n && !confirm(`'${p.name}'의 모양 ${v.num}과(와) 그 안의 이미지 ${n}장을 삭제할까요?`)) return;
+      mutate(() => { p.variants = p.variants.filter(x => x !== v); p.active = p.variants[0].num; });
       return;
     }
     const tab = t.closest('#edStates button');
@@ -984,7 +1139,7 @@
   document.addEventListener('dragover', e => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    $('#dropText').textContent = `파일 이름(파츠이름_방향_넘버)을 보고 '${getState(ui.stateId).name}' 상태의 알맞은 칸에 넣어요 · .json은 프로젝트 열기`;
+    $('#dropText').textContent = '파일 이름(파츠이름_방향_파츠넘버_애니메이션이름_애니넘버)을 보고 알맞은 칸에 넣어요 · .json은 프로젝트 열기';
     overlay.hidden = false;
     clearTimeout(overlayTimer);
     overlayTimer = setTimeout(hideOverlay, 150);
@@ -1040,10 +1195,10 @@
   });
   $('#btnFitCanvas').addEventListener('click', () => {
     let w = 0, h = 0;
-    for (const p of P.parts) for (const s in p.frames) for (const d in p.frames[s]) for (const id of p.frames[s][d]) {
+    for (const p of P.parts) forEachId(p, id => {
       const r = P.images[id];
       if (r) { w = Math.max(w, r.w + Math.max(0, p.x)); h = Math.max(h, r.h + Math.max(0, p.y)); }
-    }
+    });
     if (!w) { toast('넣은 이미지가 없어요'); return; }
     setCanvas(w, h);
     toast(`캔버스를 ${w}×${h}로 맞췄어요`);
@@ -1442,23 +1597,32 @@
     proj.name = '예제 캐릭터';
     proj.canvas = { w: SampleCharacter.size, h: SampleCharacter.size, auto: false };
     proj.states.push({ id: 's_wave', name: '액션', fps: 10, loop: false, key: 'KeyJ', builtin: false });
-    for (const sp of parts) {
-      const part = { id: 'p_' + uid(), name: sp.name, visible: true, x: 0, y: 0, frames: {} };
-      for (const sid in sp.frames) {
-        part.frames[sid] = {};
-        for (const d in sp.frames[sid]) {
-          part.frames[sid][d] = sp.frames[sid][d].map(data => {
+    const stName = sid => proj.states.find(x => x.id === sid).name;
+    const toVariant = (sp, num, frames) => {
+      const v = { num, frames: {} };
+      for (const sid in frames) {
+        v.frames[sid] = {};
+        for (const d in frames[sid]) {
+          const list = frames[sid][d];
+          v.frames[sid][d] = list.map((data, i) => {
             const id = 'img_' + uid();
-            proj.images[id] = { name: `${sp.name}_${sid}_${d}.png`, data, w: SampleCharacter.size, h: SampleCharacter.size };
+            // 새 파일명 양식과 같은 이름으로 저장 (1장이면 애니넘버 없음)
+            const name = makeName(sp.name, d, num, stName(sid), list.length > 1 ? i + 1 : null, '.png');
+            proj.images[id] = { name, data, w: SampleCharacter.size, h: SampleCharacter.size };
             return id;
           });
         }
       }
+      return v;
+    };
+    for (const sp of parts) {
+      const part = { id: 'p_' + uid(), name: sp.name, visible: true, x: 0, y: 0, active: 1,
+        variants: [toVariant(sp, 1, sp.frames), ...(sp.variants || []).map((f, i) => toVariant(sp, i + 2, f))] };
       proj.parts.push(part);
     }
     // 예제 액션: '옷' 걷기 프레임 일부 재사용 (오른쪽은 반전으로 대체)
-    const body = proj.parts.find(p => p.name === '옷');
-    body.frames.s_wave = { down: body.frames.walk.down.slice(0, 2), up: body.frames.walk.up.slice(0, 2), left: body.frames.walk.left.slice(0, 2) };
+    const bf = proj.parts.find(p => p.name === '옷').variants[0].frames;
+    bf.s_wave = { down: bf.walk.down.slice(0, 2), up: bf.walk.up.slice(0, 2), left: bf.walk.left.slice(0, 2) };
     const had = P.parts.length;
     if (had) pushUndo();
     const keepUndo = undoStack;
@@ -1467,7 +1631,7 @@
     ui.partId = proj.parts[0].id;
     await waitImages();
     changed(true);
-    toast('예제를 불러왔어요! W A S D로 움직이고 J로 액션을 눌러 보세요', 4000);
+    toast('예제를 불러왔어요! W A S D로 움직이고 J로 액션 · 머리는 모양 1/2를 바꿔 볼 수 있어요', 4500);
   }
   $('#btnSample').addEventListener('click', loadSample);
 
@@ -1486,5 +1650,5 @@
   init();
 
   // 테스트/디버그용
-  window.__SPS = { get project() { return P; }, ui, play, loadSample, compose, frameCount, parseName, guessName, runExport };
+  window.__SPS = { get project() { return P; }, ui, play, loadSample, compose, frameCount, parseName, guessName, runExport, placeFiles };
 })();
