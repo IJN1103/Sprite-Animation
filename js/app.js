@@ -658,13 +658,16 @@
     const ov = v && st ? Object.values(overOf(v, st.id, it.dir)) : [];
     return new Set([...(arr || []), ...ov].map(hashOfId));
   }
-  /** 파츠에 쓰이고 있는 같은 이름(또는 같은 원래 이름)의 이미지 id들 */
+  /** 파츠에 쓰이고 있는 같은 이름의 이미지 id들.
+   *  원래 이름(orig)까지 보는 건 양식이 틀린 파일일 때만 — 양식에 맞는 이름은 그 이름이 가리키는 칸이 정답이라
+   *  예전에 다른 이름으로 바꿔 넣은 파일과 엮으면 안 됨 (예: 옷_정면_1.png를 아이들로 바꿔 넣었던 경우 기본에 안 들어가던 버그) */
   function idsByName(name) {
     const n = nfc(name).toLowerCase();
+    const useOrig = !parseName(name).ok;
     const out = new Set();
     for (const p of P.parts) forEachId(p, id => {
       const im = P.images[id];
-      if (im && (nfc(im.name).toLowerCase() === n || nfc(im.orig || '').toLowerCase() === n)) out.add(id);
+      if (im && (nfc(im.name).toLowerCase() === n || (useOrig && nfc(im.orig || '').toLowerCase() === n))) out.add(id);
     });
     return [...out];
   }
