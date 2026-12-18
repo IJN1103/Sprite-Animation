@@ -396,3 +396,31 @@ label.check { color: var(--text); }
 /* 1번 = 기본(정지) 이미지 */
 .thumb.bfirst { cursor: default; border: 1.5px solid #9fbcf5; }
 .thumb.bfirst .btag { position: absolute; left: 3px; bottom: 3px; font-size: 9.5px; font-weight: 700; color: #fff; background: var(--primary-600); border-radius: 3px; padding: 0 3px; }
+
+/* 프레임 선택 · 위치 조정 */
+.thumb.sel, .mslot.sel { outline: 2.5px solid var(--accent); outline-offset: 1px; }
+.thumb:focus-visible, .mslot:focus-visible { outline: 2.5px solid var(--primary); outline-offset: 1px; }
+.thumb, .mslot { overflow: hidden; }
+.offb { position: absolute; right: 2px; bottom: 2px; font-size: 9.5px; font-weight: 700; color: #fff; background: var(--accent); border-radius: 3px; padding: 0 3px; line-height: 14px; }
+.fpos { margin: 0 10px 10px; padding: 8px 10px; border: 1.5px solid #f3c99a; border-radius: 10px; background: #fffaf3; font-size: 12.5px; }
+.fpos-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.fpos-row + .fpos-row { margin-top: 6px; }
+.fpos-row b { color: #9a4d00; }
+.fpos .muted { color: var(--muted); font-size: 11.5px; }
+.fpos-row .muted { flex: 1; }
+.fpos input[type=number] { width: 58px; }
+.fpos .nudge { display: inline-flex; gap: 2px; }
+.fpos .nudge button { min-width: 28px; padding: 3px 6px; }
+.fpos p { margin: 6px 0 0; line-height: 1.5; }
+
+/* 공유 */
+#shareDlg { max-width: 640px; }
+.share-opt { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.share-opt h3 { margin: 0 0 6px; font-size: 15px; color: var(--primary-600); }
+.share-opt h3 small { font-size: 11.5px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+.share-opt p, .share-opt ul { margin: 6px 0; font-size: 13px; line-height: 1.55; }
+.share-opt ul { padding-left: 18px; }
+.share-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.share-link label { display: flex; gap: 6px; align-items: center; font-size: 12.5px; width: 100%; }
+.share-link label input { flex: 1; }
+#shLink { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }

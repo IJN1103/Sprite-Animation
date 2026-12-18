@@ -49,5 +49,37 @@
     return out;
   }
 
-  global.ZipMaker = { makeZip };
+  /** ZIP 읽기 (무압축·deflate) → [{ name, read(): Promise<Uint8Array> }] */
+  function readZip(buf) {
+    const u8 = new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('ZIP 파일이 아니에요');
+    const count = dv.getUint16(e + 10, true);
+    let p = dv.getUint32(e + 16, true);
+    const dec = new TextDecoder();
+    const out = [];
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+      const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const loff = dv.getUint32(p + 42, true);
+      const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+      p += 46 + nlen + elen + clen;
+      const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
+      const raw = u8.subarray(start, start + csize);
+      out.push({ name, read: async () => {
+        if (method === 0) return raw;
+        if (method === 8 && typeof DecompressionStream !== 'undefined') {
+          const s = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+          return new Uint8Array(await new Response(s).arrayBuffer());
+        }
+        throw new Error('지원하지 않는 압축 방식이에요');
+      } });
+    }
+    return out;
+  }
+
+  global.ZipMaker = { makeZip, readZip };
 })(window);

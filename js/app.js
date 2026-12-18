@@ -50,7 +50,7 @@
       ],
       parts: [],
       images: {},
-      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false, baseFirst: true }
+      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false, baseFirst: true, onion: false }
     };
   }
   let P = newProject();
@@ -172,7 +172,38 @@
   }
   const withBase = (b, ids, flipAll, via) => ({ ids: [b.id, ...ids], flip: flipAll, fl: [b.flip !== flipAll, ...ids.map(() => flipAll)], via, vb: true });
 
+  // ── 프레임별 위치 조정: v.fo[sid][dir][프레임번호(0부터)] = [dx, dy] ──
+  const foOf = (v, sid, dir) => (v.fo && v.fo[sid] && v.fo[sid][dir]) || {};
+  function setFo(v, sid, dir, i, o) {
+    v.fo = v.fo || {}; v.fo[sid] = v.fo[sid] || {}; v.fo[sid][dir] = v.fo[sid][dir] || {};
+    if (o && (o[0] || o[1])) v.fo[sid][dir][i] = [o[0], o[1]]; else delete v.fo[sid][dir][i];
+  }
+  /** 프레임을 빼거나 넣을 때 뒤쪽 위치값도 같이 당기거나 밀기 */
+  function foShift(v, sid, dir, at, delta) {
+    const m = foOf(v, sid, dir);
+    const keys = Object.keys(m).map(Number).sort((a, b) => delta > 0 ? b - a : a - b);
+    const next = {};
+    for (const k of keys) {
+      if (k < at) next[k] = m[k];
+      else if (delta < 0 && k === at) continue;
+      else next[k + delta] = m[k];
+    }
+    if (v.fo && v.fo[sid]) v.fo[sid][dir] = next;
+  }
   function partFrames(part, sid, dir, depth = 0) {
+    const r = rawFrames(part, sid, dir, depth);
+    if (!r.ids.length || (r.via && r.via.startsWith('idle'))) return r; // 아이들 대체는 아이들 쪽 위치값이 이미 적용됨
+    const mirrored = r.via === 'mirror';
+    const src = mirrored ? (dir === 'left' ? 'right' : 'left') : dir;
+    const fo = foOf(activeV(part), sid, src);
+    if (!Object.keys(fo).length) return r;
+    const offs = r.ids.map((_, i) => {
+      const a = r.offs ? r.offs[i] : [0, 0], b = fo[i] || [0, 0];
+      return [a[0] + (mirrored ? -b[0] : b[0]), a[1] + b[1]];
+    });
+    return { ...r, offs };
+  }
+  function rawFrames(part, sid, dir, depth = 0) {
     const f = vf(part)[sid] || {};
     if (f[dir] && f[dir].length) {
       const b = baseFirst(part, sid, dir, f[dir]);
@@ -428,7 +459,7 @@
       try { await im.decode(); } catch (e) { continue; }
       const id = 'img_' + uid();
       imgCache.set(id, im);
-      out.push({ id, name: f.name, orig: f.name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im) });
+      out.push({ id, name: f.name, orig: f.name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im), mod: f.lastModified || 0 });
     }
     return out;
   }
@@ -627,18 +658,25 @@
     const ov = v && st ? Object.values(overOf(v, st.id, it.dir)) : [];
     return new Set([...(arr || []), ...ov].map(hashOfId));
   }
-  /** 이미 넣은 적 있는 같은 원본 파일(이름+그림)인지 — 양식 오류로 이름을 바꿔 넣었던 파일 재업로드 대비 */
-  function seenOriginal(rec) {
-    const name = nfc(rec.name).toLowerCase();
-    for (const p of P.parts) {
-      let found = false;
-      forEachId(p, id => {
-        const im = P.images[id];
-        if (!found && im && nfc(im.orig || im.name).toLowerCase() === name && hashOfId(id) === rec.hash) found = true;
-      });
-      if (found) return true;
+  /** 파츠에 쓰이고 있는 같은 이름(또는 같은 원래 이름)의 이미지 id들 */
+  function idsByName(name) {
+    const n = nfc(name).toLowerCase();
+    const out = new Set();
+    for (const p of P.parts) forEachId(p, id => {
+      const im = P.images[id];
+      if (im && (nfc(im.name).toLowerCase() === n || nfc(im.orig || '').toLowerCase() === n)) out.add(id);
+    });
+    return [...out];
+  }
+  /** 이미지 id를 모든 칸(프레임·교체 프레임)에서 새 id로 바꿈 */
+  function replaceRefs(oldId, newId) {
+    for (const p of P.parts) for (const v of p.variants) {
+      for (const sid in v.frames) for (const d in v.frames[sid]) {
+        const a = v.frames[sid][d];
+        for (let i = 0; i < a.length; i++) if (a[i] === oldId) a[i] = newId;
+      }
+      if (v.over) for (const sid in v.over) for (const d in v.over[sid]) for (const i in v.over[sid][d]) if (v.over[sid][d][i] === oldId) v.over[sid][d][i] = newId;
     }
-    return false;
   }
   /** 이미 같은 그림이 들어 있는 항목을 걸러냄 → [남길 항목들, 무시한 이름들] */
   function dropSlotDuplicates(items) {
@@ -654,23 +692,46 @@
     if (!read.length) { toast('이미지 파일이 없어요'); return; }
     await waitImages();
     const dupes = [];
-    // 한 번에 올린 파일 중 이름과 그림이 완전히 같은 것
-    const seen = new Set();
-    const recs = read.filter(r => {
-      const k = nfc(r.name).toLowerCase() + '|' + r.hash;
-      if (seen.has(k)) { dupes.push(r.name); return false; }
-      seen.add(k);
-      return true;
-    });
+    // 한 번에 같은 이름이 여러 개 → 가장 최근에 수정한 파일만
+    const latest = new Map();
+    let olderSame = 0;
+    for (const r of read) {
+      const k = nfc(r.name).toLowerCase();
+      const o = latest.get(k);
+      if (o) olderSame++;
+      if (!o || r.mod >= o.mod) latest.set(k, r);
+    }
+    const recs = [...latest.values()];
+    // 이미 같은 이름의 이미지가 있으면 → 그림이 같으면 무시, 다르면 새 파일로 덮어쓰기 (복사해 둔 곳까지 전부)
+    const swaps = [];
+    const fresh = [];
+    for (const rec of recs) {
+      const olds = idsByName(rec.name);
+      if (!olds.length) { fresh.push(rec); continue; }
+      if (olds.every(id => hashOfId(id) === rec.hash)) { dupes.push(rec.name); continue; }
+      rec.name = P.images[olds[0]].name; // 이름을 바꿔 넣었던 파일이면 그 이름 유지
+      swaps.push({ rec, olds: olds.filter(id => hashOfId(id) !== rec.hash) });
+    }
+    if (swaps.length) {
+      mutate(() => {
+        registerImages(swaps.map(x => x.rec));
+        for (const x of swaps) for (const old of x.olds) replaceRefs(old, x.rec.id);
+      });
+    }
     let good = [];
     const bad = [];
-    for (const rec of recs) {
+    for (const rec of fresh) {
       const r = parseName(rec.name);
       if (r.ok) {
         if (slotHashes(r).has(rec.hash)) dupes.push(rec.name);
         else good.push({ rec, ...r });
-      } else if (seenOriginal(rec)) dupes.push(rec.name);
-      else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
+      } else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
+    }
+    if (swaps.length) {
+      const msg = `같은 이름 ${swaps.length}장을 새 파일로 덮어썼어요` + (swaps.length <= 3 ? `: ${swaps.map(x => x.rec.orig).join(', ')}` : '') +
+        (olderSame ? ` · 한 번에 올린 같은 이름 중 예전 파일 ${olderSame}장은 건너뜀` : '');
+      if (!good.length && !bad.length) { toast(msg + (dupes.length ? ` · 그대로인 ${dupes.length}장은 무시` : ''), 5000); return; }
+      setTimeout(() => toast(msg, 4000), 5200);
     }
     const probs = groupProblems(good);
     if (probs.size) {
@@ -1321,8 +1382,9 @@
     const b = bAny && !off ? baseFirst(p, st.id, d, arr) : null;
     const claimed = bAny && !off && !b && arr.length;
     const k0 = b ? 1 : 0;
-    const bThumb = b ? `<div class="thumb bfirst" title="기본(정지) 이미지가 자동으로 1번에 들어가요 (기본을 바꾸면 같이 바뀌어요)">
-        <img src="${P.images[b.id] ? P.images[b.id].data : ''}" alt="1번 프레임 (기본)"${b.flip ? ' style="transform:scaleX(-1)"' : ''}><span class="no">1</span><span class="btag">기본</span>
+    const fo = foOf(activeV(p), st.id, d);
+    const bThumb = b ? `<div class="thumb bfirst${selCls(p, st, d, 0)}" data-fi="0" tabindex="0" title="기본(정지) 이미지가 자동으로 1번에 들어가요 (기본을 바꾸면 같이 바뀌어요) · 클릭해서 위치 조정">
+        <img src="${P.images[b.id] ? P.images[b.id].data : ''}" alt="1번 프레임 (기본)"${imgShift(b.id, fo[0], b.flip)}><span class="no">1</span><span class="btag">기본</span>${offBadge(fo[0])}
         <button class="del" data-act="bdel" aria-label="1번 기본 이미지 빼기">${ICON.x}</button></div>` : '';
     return `<div class="sector" data-dir="${d}">
       <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${arr.length + k0}프레임</span>
@@ -1333,11 +1395,62 @@
         <button class="sm danger" data-act="clear" ${arr.length ? '' : 'disabled'}>비우기</button>
       </div>
       <div class="frames" data-sid="${st.id}" data-dir="${d}">
-        ${bThumb}${arr.map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')}">
-            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1 + k0}번 프레임"><span class="no">${i + 1 + k0}</span>
+        ${bThumb}${arr.map((id, i) => `<div class="thumb${selCls(p, st, d, i + k0)}" draggable="true" data-i="${i}" data-fi="${i + k0}" tabindex="0" title="${esc((P.images[id] || {}).name || '')} · 클릭해서 위치 조정">
+            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1 + k0}번 프레임"${imgShift(id, fo[i + k0], false)}><span class="no">${i + 1 + k0}</span>${offBadge(fo[i + k0])}
             <button class="del" data-act="del" aria-label="${i + 1 + k0}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
         <button class="add-tile" data-act="add" aria-label="${DIR_LABEL[d]} 칸에 이미지 추가">${arr.length ? '+<br>추가' : '+<br>이미지<br>놓기'}</button>
-      </div></div>`;
+      </div>${fposPanel(p, st, d, arr.length + k0, false)}</div>`;
+  }
+  // ── 프레임 선택 / 위치 조정 패널 ──
+  const isSel = (p, st, d, i) => !!(ui.sel && ui.sel.part === p.id && ui.sel.sid === st.id && ui.sel.dir === d && ui.sel.i === i);
+  const selCls = (p, st, d, i) => isSel(p, st, d, i) ? ' sel' : '';
+  function imgShift(id, o, flip) {
+    const im = P.images[id] || {};
+    const sc = 64 / Math.max(im.w || P.canvas.w, im.h || P.canvas.h, 1);
+    const t = [];
+    if (o && (o[0] || o[1])) t.push(`translate(${o[0] * sc}px,${o[1] * sc}px)`);
+    if (flip) t.push('scaleX(-1)');
+    return t.length ? ` style="transform:${t.join(' ')}"` : '';
+  }
+  const offBadge = o => o && (o[0] || o[1]) ? `<span class="offb" title="위치 조정 X ${o[0]}, Y ${o[1]}">${o[0] ? (o[0] > 0 ? '→' : '←') + Math.abs(o[0]) : ''}${o[1] ? (o[1] > 0 ? '↓' : '↑') + Math.abs(o[1]) : ''}</span>` : '';
+  function fposPanel(p, st, d, count, motionSlot) {
+    if (!ui.sel || ui.sel.part !== p.id || ui.sel.sid !== st.id || ui.sel.dir !== d || ui.sel.i >= count) return '';
+    const i = ui.sel.i;
+    const o = foOf(activeV(p), st.id, d)[i] || [0, 0];
+    return `<div class="fpos" data-dir="${d}">
+      <div class="fpos-row"><b>${i + 1}번 프레임 위치</b><span class="muted">${esc(p.name)} · ${DIR_LABEL[d]} · ${esc(st.name)}</span>
+        <button class="sm" data-act="fpclose" title="선택 해제">닫기</button></div>
+      <div class="fpos-row">
+        <label>X <input type="number" id="fpX" value="${o[0]}" step="1"></label>
+        <label>Y <input type="number" id="fpY" value="${o[1]}" step="1"></label>
+        <span class="nudge">
+          <button class="sm" data-act="nd" data-nd="-1,0" aria-label="왼쪽으로 1px">←</button><button class="sm" data-act="nd" data-nd="0,-1" aria-label="위로 1px">↑</button><button class="sm" data-act="nd" data-nd="0,1" aria-label="아래로 1px">↓</button><button class="sm" data-act="nd" data-nd="1,0" aria-label="오른쪽으로 1px">→</button>
+        </span>
+        <button class="sm" data-act="fpzero" ${o[0] || o[1] ? '' : 'disabled'}>원위치</button>
+        <button class="sm" data-act="fpall" title="같은 번호 프레임의 다른 방향(앞·뒤·왼쪽·오른쪽)에도 같은 값">모든 방향에</button>
+        ${motionSlot ? '<button class="sm" data-act="mrep" title="이 프레임만 다른 그림으로 교체">그림 교체</button>' : ''}
+      </div>
+      <p class="muted">선택한 썸네일에서 키보드 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>로도 1px씩 움직여요 (<kbd>Shift</kbd>+방향키 = 4px). 최종본이 이 프레임에서 멈춰 있어 바로 확인돼요.</p>
+    </div>`;
+  }
+  function selectFrame(p, d, i) {
+    ui.sel = { part: p.id, sid: ui.stateId, dir: d, i };
+    const st = getState(ui.stateId);
+    if (!st.still) { ui.playing = false; ui.frame = i; syncPlayBtn(); }
+    renderEditor();
+    const th = editor.querySelector(`.sector[data-dir="${d}"] [data-fi="${i}"]`);
+    if (th) th.focus({ preventScroll: true });
+  }
+  function nudgeSel(dx, dy, abs) {
+    const p = selPart();
+    if (!p || !ui.sel) return;
+    const { sid, dir, i } = ui.sel;
+    const v = activeV(p);
+    const o = foOf(v, sid, dir)[i] || [0, 0];
+    const n = abs ? [dx, dy] : [o[0] + dx, o[1] + dy];
+    mutate(() => { setFo(v, sid, dir, i, n); });
+    const th = editor.querySelector(`.sector[data-dir="${dir}"] [data-fi="${i}"]`);
+    if (th) th.focus({ preventScroll: true });
   }
 
   // 움직임 템플릿 칸: 프레임마다 자동(기본 이미지+이동) 또는 교체 그림
@@ -1347,6 +1460,7 @@
     const im0 = P.images[b.id] || {};
     const sc = 64 / Math.max(im0.w || P.canvas.w, im0.h || P.canvas.h);
     const nOver = r.ov.filter(Boolean).length;
+    const fo = foOf(activeV(p), st.id, d);
     return `<div class="sector motion-sector" data-dir="${d}">
       <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · 템플릿 ${m.n}프레임${nOver ? ` · 교체 ${nOver}` : ''}</span>
         <span class="fallback">${b.flip ? '반대쪽 기본 반전 · ' : ''}자동 생성</span>
@@ -1354,13 +1468,14 @@
       </div>
       <div class="mslots" data-dir="${d}">
         ${r.ids.map((id, i) => { const [dx, dy] = r.offs[i]; const fl = r.fl[i];
-          return `<div class="mslot${r.ov[i] ? ' over' : ''}" data-i="${i}" data-dir="${d}" tabindex="0" role="button"
-            title="${i + 1}번째 프레임 — ${r.ov[i] ? '교체 그림 (×로 되돌리기)' : '자동 (그림을 놓거나 클릭하면 이 프레임만 교체)'}">
+          return `<div class="mslot${r.ov[i] ? ' over' : ''}${selCls(p, st, d, i)}" data-i="${i}" data-fi="${i}" data-dir="${d}" tabindex="0" role="button"
+            title="${i + 1}번째 프레임 — ${r.ov[i] ? '교체 그림 (×로 되돌리기)' : '자동'} · 클릭하면 위치 조정, 그림을 끌어다 놓으면 이 프레임만 교체">
             <img src="${P.images[id] ? P.images[id].data : ''}" alt="" style="transform:translate(${dx * sc}px,${dy * sc}px)${fl ? ' scaleX(-1)' : ''}">
-            <span class="no">${i + 1}</span><span class="tag">${r.ov[i] ? '교체' : '자동'}</span>
+            <span class="no">${i + 1}</span><span class="tag">${r.ov[i] ? '교체' : '자동'}</span>${offBadge(fo[i])}
             ${r.ov[i] ? `<button class="del" data-act="mdel" aria-label="${i + 1}번 프레임 교체 취소">${ICON.x}</button>` : ''}</div>`; }).join('')}
       </div>
-      <p class="mslot-hint">프레임 칸에 그림을 끌어다 놓거나(파일·기본 이미지) 클릭하면 <b>그 프레임만</b> 교체돼요. 이동값은 그대로 적용돼요.</p></div>`;
+      ${fposPanel(p, st, d, m.n, true)}
+      <p class="mslot-hint">프레임 칸에 그림을 끌어다 놓으면(파일·기본 이미지) <b>그 프레임만</b> 교체돼요. 클릭하면 위치 조정·그림 교체를 할 수 있어요.</p></div>`;
   }
   function setSlot(p, dir, i, id) {
     const st = getState(ui.stateId);
@@ -1410,8 +1525,9 @@
     }
     const md = t.closest('[data-act=mdel]');
     if (md) { const sl = md.closest('.mslot'); setSlot(p, sl.dataset.dir, +sl.dataset.i, null); toast(`${+sl.dataset.i + 1}번 프레임을 자동으로 되돌렸어요`); return; }
-    const sl = t.closest('.mslot');
-    if (sl) { fileTarget = { dir: sl.dataset.dir, slot: +sl.dataset.i }; fileImages.click(); return; }
+    // 썸네일 클릭 → 프레임 선택 (위치 조정)
+    const pick = t.closest('.thumb[data-fi], .mslot');
+    if (pick && !t.closest('button')) { const sec0 = pick.closest('.sector'); selectFrame(p, sec0.dataset.dir, +pick.dataset.fi); return; }
     const hd = t.closest('[data-act=hrdel]');
     if (hd) { mutate(() => { activeV(p).hides.splice(+hd.dataset.k, 1); }); return; }
     const tab = t.closest('#edStates button');
@@ -1423,15 +1539,35 @@
     const dir = sec.dataset.dir;
     const act = btn.dataset.act;
     if (act === 'add') { fileTarget = { dir }; fileImages.click(); }
+    if (act === 'nd') { const [x, y] = btn.dataset.nd.split(',').map(Number); nudgeSel(x, y); return; }
+    if (act === 'fpzero') { nudgeSel(0, 0, true); return; }
+    if (act === 'fpclose') { ui.sel = null; renderEditor(); return; }
+    if (act === 'fpall' && ui.sel) {
+      const { sid, i } = ui.sel;
+      const v = activeV(p), o = foOf(v, sid, dir)[i] || [0, 0];
+      mutate(() => { for (const d2 of DIRS) setFo(v, sid, d2, i, o); });
+      toast(`${i + 1}번 프레임 위치(X ${o[0]}, Y ${o[1]})를 모든 방향에 적용했어요`);
+      return;
+    }
+    if (act === 'mrep' && ui.sel) { fileTarget = { dir, slot: ui.sel.i }; fileImages.click(); return; }
     if (act === 'bdel') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, true); }); toast(`${DIR_LABEL[dir]} 칸의 1번 기본 이미지를 뺐어요 ('+ 기본을 1번에'로 다시 넣기)`); return; }
     if (act === 'bin') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, false); }); return; }
     if (act === 'clear') mutate(() => { sector(p, ui.stateId, dir).length = 0; });
     if (act === 'del') {
-      const i = +btn.closest('.thumb').dataset.i;
-      mutate(() => { sector(p, ui.stateId, dir).splice(i, 1); });
+      const th = btn.closest('.thumb');
+      const i = +th.dataset.i, fi = +th.dataset.fi;
+      mutate(() => { sector(p, ui.stateId, dir).splice(i, 1); foShift(activeV(p), ui.stateId, dir, fi, -1); });
     }
   });
   editor.addEventListener('keydown', e => {
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (k && e.target.matches && e.target.matches('.thumb.sel, .mslot.sel')) {
+      e.preventDefault(); e.stopPropagation();
+      const n = e.shiftKey ? 4 : 1;
+      nudgeSel(k[0] * n, k[1] * n);
+      return;
+    }
+    if (e.key === 'Escape' && ui.sel) { ui.sel = null; renderEditor(); return; }
     if ((e.target.id === 'bulkDrop' || e.target.classList.contains('mslot')) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
   });
   fileImages.addEventListener('change', () => {
@@ -1457,6 +1593,19 @@
       if (pendingSnap) pushUndo(pendingSnap);
       pendingSnap = snapshot();
       changed(false);
+    }
+    if (e.target.id === 'fpX' || e.target.id === 'fpY') {
+      const { sid, dir, i } = ui.sel || {};
+      if (!ui.sel) return;
+      const o = [parseInt($('#fpX').value, 10) || 0, parseInt($('#fpY').value, 10) || 0];
+      mutate(() => { setFo(activeV(p), sid, dir, i, o); }, { editor: false });
+      // 다음 칸으로 옮긴 포커스가 끊기지 않게 다시 그린 뒤 되돌림
+      setTimeout(() => {
+        const id = document.activeElement && document.activeElement.id;
+        renderEditor();
+        if (id === 'fpX' || id === 'fpY') $('#' + id).focus();
+      }, 0);
+      return;
     }
     if (e.target.id === 'edVis') mutate(() => { p.visible = e.target.checked; }, { editor: false });
     if (e.target.id === 'hrAdd' && e.target.value) {
@@ -1559,18 +1708,28 @@
       const same = src.sid === sid && src.dir === dir;
       if (!copy && same && (idx === src.i || idx === src.i + 1)) return;
       mutate(() => {
+        const v = activeV(p);
         const from = sector(p, src.sid, src.dir);
+        const k0s = baseFirst(p, src.sid, src.dir, from) ? 1 : 0;
         let to = idx;
-        let id;
-        if (copy) id = from[src.i];
+        let id, o = null;
+        if (copy) { id = from[src.i]; o = foOf(v, src.sid, src.dir)[src.i + k0s] || null; }
         else {
           [id] = from.splice(src.i, 1);
+          // 위치값도 프레임과 함께 이동
+          o = foOf(v, src.sid, src.dir)[src.i + k0s] || null;
+          foShift(v, src.sid, src.dir, src.i + k0s, -1);
           if (same && src.i < idx) to--;
         }
         const arr = sector(p, sid, dir);
         // 기본(정지)은 방향마다 1장: 넣으면 교체
         if (isStill(sid) && !same) arr.splice(0, arr.length, id);
-        else arr.splice(to, 0, id);
+        else {
+          const k0d = baseFirst(p, sid, dir, arr) ? 1 : 0;
+          arr.splice(to, 0, id);
+          foShift(v, sid, dir, to + k0d, 1);
+          if (o) setFo(v, sid, dir, to + k0d, o);
+        }
       });
       if (src.sid !== sid) {
         const what = `${DIR_LABEL[src.dir]} ${getState(src.sid).name} → ${DIR_LABEL[dir]} ${getState(sid).name}`;
@@ -1598,7 +1757,7 @@
     e.preventDefault();
     hideOverlay();
     const files = [...e.dataTransfer.files];
-    const json = files.find(f => /\.json$/i.test(f.name));
+    const json = files.find(f => /\.(json|zip)$/i.test(f.name));
     if (json) { openProjectFile(json); return; }
     bulkAdd(files);
   });
@@ -1613,6 +1772,7 @@
     $('#optIdleFallback').checked = S.idleFallback;
     $('#optBaseFirst').checked = S.baseFirst;
     $('#optGrid').checked = S.grid;
+    $('#optOnion').checked = S.onion;
     $('#bgMode').value = S.bg;
     $('#bgColor').value = S.bgColor;
     $('#bgColor').disabled = S.bg !== 'solid';
@@ -1629,6 +1789,7 @@
   $('#optIdleFallback').addEventListener('change', e => setting('idleFallback', e.target.checked, true));
   $('#optBaseFirst').addEventListener('change', e => setting('baseFirst', e.target.checked, true));
   $('#optGrid').addEventListener('change', e => setting('grid', e.target.checked));
+  $('#optOnion').addEventListener('change', e => setting('onion', e.target.checked));
   $('#bgMode').addEventListener('change', e => setting('bg', e.target.value));
   $('#bgColor').addEventListener('change', e => setting('bgColor', e.target.value));
   $('#zoomSel').addEventListener('change', e => setting('zoom', +e.target.value));
@@ -1703,6 +1864,11 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.imageSmoothingEnabled = false;
       bgFill(ctx, 0, 0, pw, ph, Math.max(4, Math.round(4 * dpr * Math.max(1, z / 2))));
+      if (n > 1 && P.settings.onion && !ui.playing && !st.still) {
+        ctx.globalAlpha = 0.3;
+        ctx.drawImage(compose(st.id, d, (idx - 1 + n) % n), 0, 0, pw, ph);
+        ctx.globalAlpha = 1;
+      }
       if (n) ctx.drawImage(compose(st.id, d, idx), 0, 0, pw, ph);
       if (P.settings.grid && z * dpr >= 4) {
         ctx.strokeStyle = bgDark() ? 'rgba(255,255,255,.12)' : 'rgba(47,111,237,.16)';
@@ -2000,14 +2166,219 @@
   }
 
   // ── 프로젝트 파일 ───────────────────────────────────────
+  // ── 공유 패키지 (ZIP): 사이트에서 그대로 열 수 있는 프로젝트 + 사람·AI가 읽는 설명/이미지/미리보기 ──
+  const SITE_URL = 'https://ijn1103.github.io/Sprite-Animation/';
+  const DIR_KO = { down: '정면(앞)', up: '후면(뒤)', left: '좌측(왼쪽)', right: '우측(오른쪽)' };
+  const b64bytes = dataUrl => { const bin = atob(dataUrl.split(',')[1] || ''); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+  const extOf = dataUrl => (/^data:image\/(png|gif|webp|bmp|jpeg)/.exec(dataUrl) || [, 'png'])[1].replace('jpeg', 'jpg');
+  const canvasBytes = async c => new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
+  const VIA_KO = { null: '직접 넣은 프레임', mirror: '반대 방향 프레임을 좌우 반전', motion: '움직임 템플릿 (기본 이미지 + 이동)', base: '기본(정지) 이미지 1장', idle: '비어 있어서 아이들 프레임으로 대체', 'idle+mirror': '비어 있어서 아이들(반전)으로 대체' };
+
+  async function buildSharePackage() {
+    await waitImages();
+    gcImages();
+    const enc = new TextEncoder();
+    const files = [];
+    const root = fname(P.name) + '_share/';
+    const add = (name, data) => files.push({ name: root + name, data: typeof data === 'string' ? enc.encode(data) : data });
+    // 1) 원본 이미지: 프로젝트에 쓰인 것만, 파일 이름은 업로드한 이름 기준
+    const imgPath = {}, usedNames = new Set();
+    for (const p of P.parts) forEachId(p, id => {
+      if (imgPath[id] || !P.images[id]) return;
+      const rec = P.images[id];
+      let n = fname(splitExt(nfc(rec.name))[0]), k = 2;
+      const ext = extOf(rec.data);
+      while (usedNames.has((n + '.' + ext).toLowerCase())) n = fname(splitExt(nfc(rec.name))[0]) + '_' + k++;
+      usedNames.add((n + '.' + ext).toLowerCase());
+      imgPath[id] = `images/${n}.${ext}`;
+      add(imgPath[id], b64bytes(rec.data));
+    });
+    // 2) 파츠별 해석 (모양마다 · 애니메이션마다 · 방향마다 실제로 쓰이는 프레임)
+    const partsOut = [];
+    P.parts.forEach((p, layer) => {
+      const keep = p.active;
+      const shapes = p.variants.map(v => {
+        p.active = v.num;
+        const anims = {};
+        for (const st of P.states) {
+          const dirs = {};
+          for (const d of DIRS) {
+            const r = partFrames(p, st.id, d);
+            if (!r.ids.length) continue;
+            dirs[d] = r.ids.map((id, i) => {
+              const f = { frame: i + 1, image: imgPath[id] || null, flipped: !!(r.fl ? r.fl[i] : r.flip) };
+              const o = r.offs ? r.offs[i] : null;
+              if (o && (o[0] || o[1])) f.offset = { x: o[0], y: o[1] };
+              f.source = r.vb && i === 0 ? '기본(정지) 이미지 자동 1번' : r.ov && r.ov[i] ? '템플릿 교체 그림' : VIA_KO[r.via] || VIA_KO.null;
+              return f;
+            });
+          }
+          if (Object.keys(dirs).length) anims[st.name] = dirs;
+        }
+        const hides = (v.hides || []).filter(h => getPart(h.part)).map(h => ({ part: getPart(h.part).name, shape: h.v || 'all' }));
+        return { shape: v.num, in_use: v.num === keep, hides_while_used: hides, animations: anims };
+      });
+      p.active = keep;
+      partsOut.push({ name: p.name, layer: layer + 1, layer_note: layer === 0 ? '맨 앞' : layer === P.parts.length - 1 ? '맨 뒤' : '', visible: p.visible, hidden_by_rule: hiddenBy(p) ? hiddenBy(p).name : null,
+        position: { x: p.x, y: p.y }, active_shape: p.active, shapes });
+    });
+    // 3) 최종 합성 프레임 PNG + 미리보기 GIF + 시트
+    const animsOut = [];
+    const one = document.createElement('canvas');
+    const T = { transparent: true, color: '#fff' };
+    const sheetRows = [];
+    for (const st of P.states) {
+      const fin = {};
+      const cells = DIRS.map(d => ({ sid: st.id, dir: d, n: frameCount(st.id, d) }));
+      for (const c of cells) {
+        if (!c.n) continue;
+        const list = [];
+        const n = st.still ? 1 : c.n;
+        for (let i = 0; i < n; i++) {
+          const path = `final_frames/${fname(st.name)}/${DIR_FILE[c.dir]}_${String(i + 1).padStart(2, '0')}.png`;
+          add(path, await canvasBytes(compose(st.id, c.dir, i, one)));
+          list.push(path);
+        }
+        fin[c.dir] = { frames: n, files: list };
+        if (!st.still) {
+          const g = `preview/${fname(st.name)}_${DIR_FILE[c.dir]}.gif`;
+          add(g, gifFrom([c], c.n, 4, 0, st.fps, T));
+          fin[c.dir].gif_x4 = g;
+        }
+        sheetRows.push({ sid: st.id, dir: c.dir, n, name: st.name });
+      }
+      if (!Object.keys(fin).length) continue;
+      let all4 = null;
+      if (!st.still) {
+        const ns = cells.map(c => c.n).filter(Boolean);
+        let n = ns.reduce(lcm, 1); if (n > 120) n = Math.max(...ns);
+        all4 = `preview/${fname(st.name)}_4dir.gif`;
+        add(all4, gifFrom(cells, n, 4, 8, st.fps, T));
+      }
+      const m = st.motion && st.motion.on ? { frames: st.motion.n, offsets_per_part: Object.fromEntries(P.parts.map(p => [p.name, [...Array(st.motion.n).keys()].map(i => { const o = offAt(st.motion, p.id, i); return { x: o[0], y: o[1] }; })])) } : null;
+      animsOut.push({ name: st.name, kind: st.still ? '정지 최종본' : '애니메이션', fps: st.still ? null : st.fps, loop_while_key_held: !!st.loop, test_key: st.key ? keyLabel(st.key) : null,
+        motion_template: m, final: fin, preview_4dir_gif: all4 });
+    }
+    if (sheetRows.length) {
+      const cols = Math.max(...sheetRows.map(r => r.n));
+      const { c, ctx } = sheetCanvas(cols, sheetRows.length, 1, 0);
+      sheetRows.forEach((r, ri) => { for (let i = 0; i < r.n; i++) ctx.drawImage(compose(r.sid, r.dir, i), i * P.canvas.w, ri * P.canvas.h); });
+      add('preview/sheet_x1.png', await canvasBytes(c));
+    }
+    // 4) 설명 파일들
+    const manifest = {
+      format: 'Sprite Parts Studio share package', format_version: 1, created: new Date().toISOString(), site: SITE_URL,
+      how_to_open: `사이트(${SITE_URL})에서 [열기]로 project.sprite.json 또는 이 ZIP을 열면 똑같이 보여요.`,
+      character: P.name, canvas: { width: P.canvas.w, height: P.canvas.h },
+      coordinates: '좌표는 캔버스 왼쪽 위가 (0,0), x는 오른쪽 +, y는 아래 +. 파츠 이미지는 (position + offset) 위치에 그려요.',
+      directions: { down: DIR_KO.down, up: DIR_KO.up, left: DIR_KO.left, right: DIR_KO.right },
+      layer_rule: 'layer 1이 맨 앞(가장 나중에 그림). 숫자가 클수록 뒤.',
+      rules: {
+        mirror_missing_side: !!P.settings.mirror, idle_fallback: !!P.settings.idleFallback, base_as_frame_1: !!P.settings.baseFirst,
+        explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 빈 애니메이션은 아이들로 대체(설정에 따라), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
+      },
+      animations: animsOut, parts: partsOut,
+      files: { 'project.sprite.json': '사이트에서 다시 열 수 있는 원본 프로젝트', 'images/': '올린 원본 파츠 이미지', 'final_frames/': '모든 파츠를 합성한 최종 프레임 (1배, 애니메이션/방향/번호)', 'preview/': '4배 확대 미리보기 GIF와 1배 스프라이트 시트 (행 순서는 README 참고)' }
+    };
+    add('manifest.json', JSON.stringify(manifest, null, 2));
+    add('project.sprite.json', serialize());
+    add('README.md', shareReadme(manifest, sheetRows));
+    return { files, name: fname(P.name) + '_share.zip' };
+  }
+  function shareReadme(m, rows) {
+    const L = [];
+    L.push(`# ${m.character} — 스프라이트 파츠 공유 패키지`, '');
+    L.push(`이 폴더는 [Sprite Parts Studio](${SITE_URL})에서 만든 캐릭터의 **모든 정보**를 담고 있어요.`, '');
+    L.push('## 여는 방법', `- 사이트에서 **[열기]** → 이 ZIP 파일이나 \`project.sprite.json\`을 고르면 만든 사람과 똑같은 화면이 나와요.`,
+      '- 사이트 없이 보려면 `preview/`의 GIF, `final_frames/`의 PNG를 보면 돼요.', '- 다른 AI에게 전달할 때는 이 README와 `manifest.json`(구조화된 전체 정보)을 함께 주세요.', '');
+    L.push('## 기본 정보', `- 캔버스: ${m.canvas.width}×${m.canvas.height} px`, `- 방향: down=${DIR_KO.down}, up=${DIR_KO.up}, left=${DIR_KO.left}, right=${DIR_KO.right}`,
+      `- ${m.coordinates}`, `- 레이어: ${m.layer_rule}`, `- 규칙: ${m.rules.explain}`,
+      `  - 반대쪽 반전 ${m.rules.mirror_missing_side ? '켜짐' : '꺼짐'} · 아이들 대체 ${m.rules.idle_fallback ? '켜짐' : '꺼짐'} · 1번=기본 이미지 ${m.rules.base_as_frame_1 ? '켜짐' : '꺼짐'}`, '');
+    L.push('## 애니메이션', '', '| 이름 | 종류 | FPS | 방향별 프레임 수 (앞/뒤/왼/오) | 테스트 키 | 움직임 템플릿 |', '|---|---|---|---|---|---|');
+    for (const a of m.animations) L.push(`| ${a.name} | ${a.kind} | ${a.fps ?? '-'} | ${DIRS.map(d => a.final[d] ? a.final[d].frames : 0).join(' / ')} | ${a.test_key || '-'} | ${a.motion_template ? a.motion_template.frames + '프레임' : '-'} |`);
+    L.push('');
+    for (const a of m.animations) if (a.motion_template) {
+      L.push(`### '${a.name}' 움직임 템플릿 (파츠별 프레임 이동, x,y px)`, '', `| 파츠 | ${[...Array(a.motion_template.frames).keys()].map(i => i + 1).join(' | ')} |`, `|---|${'---|'.repeat(a.motion_template.frames)}`);
+      for (const [pn, arr] of Object.entries(a.motion_template.offsets_per_part)) L.push(`| ${pn} | ${arr.map(o => `${o.x},${o.y}`).join(' | ')} |`);
+      L.push('');
+    }
+    L.push('## 파츠 (위에서부터 앞 레이어)', '');
+    for (const p of m.parts) {
+      L.push(`### ${p.layer}. ${p.name}${p.layer_note ? ` (${p.layer_note})` : ''}`, `- 위치: x ${p.position.x}, y ${p.position.y} · 보이기: ${p.visible ? '예' : '아니오'}${p.hidden_by_rule ? ` · 지금 '${p.hidden_by_rule}' 규칙 때문에 숨김` : ''}`,
+        `- 모양(파츠넘버): ${p.shapes.map(s => s.shape).join(', ')} · 최종본에 쓰는 모양: ${p.active_shape}`);
+      for (const sh of p.shapes) {
+        L.push('', `**모양 ${sh.shape}**${sh.in_use ? ' (사용 중)' : ''}${sh.hides_while_used.length ? ` — 이 모양일 때 숨기는 파츠: ${sh.hides_while_used.map(h => `${h.part} ${h.shape === 'all' ? '(전체)' : h.shape}`).join(', ')}` : ''}`, '');
+        L.push('| 애니메이션 | 방향 | 프레임 순서 (이미지 · 반전 · 이동 · 출처) |', '|---|---|---|');
+        for (const [an, dirs] of Object.entries(sh.animations)) for (const d of DIRS) if (dirs[d]) {
+          L.push(`| ${an} | ${DIR_KO[d]} | ${dirs[d].map(f => `${f.frame}) \`${f.image || '?'}\`${f.flipped ? ' 반전' : ''}${f.offset ? ` 이동(${f.offset.x},${f.offset.y})` : ''} · ${f.source}`).join('<br>')} |`);
+        }
+      }
+      L.push('');
+    }
+    if (rows.length) L.push('## preview/sheet_x1.png 행 순서', '', ...rows.map((r, i) => `${i + 1}. ${r.name} · ${DIR_KO[r.dir]} (${r.n}프레임)`), '');
+    return L.join('\n');
+  }
+  async function downloadShare() {
+    try {
+      toast('공유 패키지를 만드는 중…', 10000);
+      const { files, name } = await buildSharePackage();
+      download(new Blob([ZipMaker.makeZip(files)], { type: 'application/zip' }), name);
+      toast(`공유 패키지를 저장했어요 (${files.length}개 파일)`, 4000);
+    } catch (err) { console.error(err); toast('공유 패키지를 만들지 못했어요: ' + err.message, 5000); }
+  }
+
+  // 공유 창
+  const shareDlg = $('#shareDlg');
+  const shareLink = () => `${SITE_URL}?project=${encodeURIComponent('shared/' + nfc($('#shName').value || '')).replace(/%2F/g, '/')}`;
+  $('#btnShare').addEventListener('click', () => {
+    if (!$('#shName').value) $('#shName').value = `${fname(P.name)}_share.zip`;
+    $('#shLink').value = shareLink();
+    shareDlg.showModal();
+  });
+  $('#shName').addEventListener('input', () => { $('#shLink').value = shareLink(); });
+  $('#shZip').addEventListener('click', downloadShare);
+  $('#shCopy').addEventListener('click', async () => {
+    $('#shLink').select();
+    try { await navigator.clipboard.writeText($('#shLink').value); toast('링크를 복사했어요'); }
+    catch (e) { document.execCommand('copy'); toast('링크를 복사했어요'); }
+  });
+  // ?project=주소 로 열기 (공유 링크)
+  async function openFromUrl(src, hadWork) {
+    try {
+      const url = new URL(src, location.href);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`파일을 찾을 수 없어요 (${res.status}). 올린 지 1~2분이 지났는지, 파일 이름이 맞는지 확인해 주세요`);
+      const blob = await res.blob();
+      const name = decodeURIComponent(url.pathname.split('/').pop() || 'project.json');
+      const text = await projectTextFrom(new File([blob], name, { type: blob.type }));
+      if (hadWork && !confirm('공유받은 프로젝트를 열까요?\n이 브라우저에 저장돼 있던 작업은 이 프로젝트로 바뀌어요.\n(필요하면 취소하고 먼저 "파일로 저장"하세요)')) return;
+      load(text);
+      changed(true);
+      toast(`공유받은 '${P.name}' 프로젝트를 열었어요`, 4000);
+    } catch (err) {
+      toast('공유 링크를 열지 못했어요: ' + err.message, 7000);
+    } finally {
+      history.replaceState(null, '', location.pathname);
+    }
+  }
+
   function saveFile() {
     gcImages();
     download(new Blob([serialize()], { type: 'application/json' }), `${fname(P.name)}.sprite.json`);
     toast('프로젝트 파일을 저장했어요');
   }
+  async function projectTextFrom(file) {
+    if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
+      const entries = ZipMaker.readZip(await file.arrayBuffer());
+      const e = entries.find(x => /(^|\/)project\.sprite\.json$/i.test(x.name)) || entries.find(x => /\.sprite\.json$/i.test(x.name)) || entries.find(x => /\.json$/i.test(x.name) && !/manifest\.json$/i.test(x.name));
+      if (!e) throw new Error('ZIP 안에 프로젝트 파일(project.sprite.json)이 없어요');
+      return new TextDecoder().decode(await e.read());
+    }
+    return file.text();
+  }
   async function openProjectFile(file) {
     try {
-      const text = await file.text();
+      const text = await projectTextFrom(file);
       const hasWork = P.parts.length > 0;
       if (hasWork && !confirm('지금 작업을 닫고 이 프로젝트를 열까요?\n(현재 작업은 먼저 "파일로 저장"해 두는 걸 권장해요)')) return;
       load(text);
@@ -2106,6 +2477,8 @@
     changed(true);
     clearTimeout(saveTimer);
     saveState.textContent = restored ? '이전 작업을 불러왔어요' : '자동 저장 켜짐';
+    const shared = new URLSearchParams(location.search).get('project');
+    if (shared) openFromUrl(shared, restored && P.parts.length > 0);
     requestAnimationFrame(loop);
   }
   init();
