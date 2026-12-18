@@ -8,7 +8,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
 
   <header class="topbar">
@@ -37,13 +37,21 @@
     </nav>
   </header>
 
+  <div class="mode-bar" role="tablist" aria-label="작업 화면">
+    <button role="tab" data-mode="preview" aria-selected="true"><b>미리보기</b><small>파츠 넣기 · 최종본 · 조작 테스트</small></button>
+    <button role="tab" data-mode="anim" aria-selected="false"><b>애니메이션</b><small>프레임 · 위치 · 폴더 움직임 · 템플릿</small></button>
+  </div>
+
   <main id="main" class="layout">
     <!-- 왼쪽: 파츠 / 캔버스 -->
     <aside class="col left">
       <section class="card parts-card" aria-labelledby="partsTitle">
         <div class="card-head">
           <h2 id="partsTitle">파츠 <small>레이어</small></h2>
-          <button id="btnAddPart" class="primary sm">+ 파츠 추가</button>
+          <div class="btn-group">
+            <button id="btnAddFolder" class="sm" title="레이어를 묶을 폴더 만들기">+ 폴더</button>
+            <button id="btnAddPart" class="primary sm preview-only">+ 파츠</button>
+          </div>
         </div>
         <button id="btnBulk" class="bulk-btn" title="파츠이름_방향_파츠넘버[_애니이름_애니넘버] 이름의 이미지를 한 번에 업로드">
           <b>⬆ 파일 일괄 업로드</b>
@@ -51,9 +59,9 @@
           <small>예) 머리_정면_1_걷기_1.png</small>
           <small>머리_정면_1.png → 기본(정지) 최종본</small>
         </button>
-        <div class="chips" id="partPresets" aria-label="빠른 파츠 추가"></div>
+        <div class="chips preview-only" id="partPresets" aria-label="빠른 파츠 추가"></div>
         <ol id="partList" class="part-list" aria-label="파츠 목록"></ol>
-        <p class="hint">위에 있는 파츠가 앞(위)에 그려져요. 드래그하거나 ▲▼로 순서를 바꿀 수 있어요.</p>
+        <p class="hint">위에 있는 파츠가 앞(위)에 그려져요. 드래그하거나 ▲▼로 순서를 바꿔요. 레이어를 <b>폴더 위로 끌어다 놓으면</b> 폴더에 들어가요.</p>
       </section>
 
       <section class="card" aria-labelledby="canvasTitle">
@@ -93,23 +101,23 @@
     <section class="col center">
       <section class="card" aria-labelledby="finalTitle">
         <div class="card-head wrap">
-          <h2 id="finalTitle">최종본 <small>4방향</small></h2>
+          <h2 id="finalTitle"><span class="preview-only">최종본</span><span class="anim-only">애니메이션</span> <small>4방향</small></h2>
           <div class="tabs" id="stateTabs" role="tablist" aria-label="애니메이션 상태"></div>
         </div>
-        <div id="stateSettings" class="state-settings"></div>
-        <div id="motionPanel"></div>
+        <div id="stateSettings" class="state-settings anim-only"></div>
+        <div id="motionPanel" class="anim-only"></div>
         <div class="toolbar">
           <div class="btn-group">
             <button id="btnPrev" class="icon-btn" title="이전 프레임" aria-label="이전 프레임"></button>
             <button id="btnPlay" class="icon-btn primary" title="재생 / 일시정지" aria-label="재생 / 일시정지"></button>
             <button id="btnNext" class="icon-btn" title="다음 프레임" aria-label="다음 프레임"></button>
           </div>
-          <label>속도 <input type="number" id="stateFps" min="0.5" max="60" step="0.5"> FPS</label>
+          <label class="anim-only">속도 <input type="number" id="stateFps" min="0.5" max="60" step="0.5"> FPS</label>
           <label>확대
             <select id="zoomSel"><option value="0">자동</option></select>
           </label>
           <label class="check"><input type="checkbox" id="optGrid"> 픽셀 그리드</label>
-          <label class="check" title="일시정지 중에 이전 프레임을 반투명하게 겹쳐 보여요 (위치 맞출 때 편해요)"><input type="checkbox" id="optOnion"> 이전 프레임 비치기</label>
+          <label class="check anim-only" title="일시정지 중에 이전 프레임을 반투명하게 겹쳐 보여요 (위치 맞출 때 편해요)"><input type="checkbox" id="optOnion"> 이전 프레임 비치기</label>
         </div>
         <div class="dir-grid" id="dirGrid"></div>
         <div id="emptyGuide" class="empty-guide" hidden>
@@ -123,7 +131,7 @@
         </div>
       </section>
 
-      <section class="card play-card" aria-labelledby="playTitle">
+      <section class="card play-card preview-only" aria-labelledby="playTitle">
         <div class="card-head wrap">
           <div>
             <h2 id="playTitle">조작 테스트</h2>
@@ -219,6 +227,20 @@
     <form method="dialog">
       <h2>사용 방법</h2>
       <div class="help">
+        <h3>두 개의 탭</h3>
+        <ul>
+          <li><b>미리보기</b> — 파츠 넣기(이미지·모양·숨김 규칙·위치), 최종본 4방향 확인, 조작 테스트.</li>
+          <li><b>애니메이션</b> — 애니메이션별 프레임 넣기·순서, 프레임마다 위치 조정, <b>폴더 단위 움직임</b>, 움직임 템플릿.</li>
+        </ul>
+        <h3>폴더</h3>
+        <ul>
+          <li>레이어 목록의 <b>+ 폴더</b>로 폴더를 만들고 오른쪽에서 이름을 정해요(폴더 이름을 더블클릭해도 돼요). 레이어를 <b>폴더 위로 끌어다 놓거나</b>, 레이어 편집의 <b>폴더</b> 칸, 폴더 편집의 <b>+ 레이어 넣기</b>로 묶어요.</li>
+          <li>폴더의 눈 아이콘으로 안의 레이어를 한꺼번에 숨기고, ▲▼로 폴더째 앞뒤 순서를 바꿔요. 폴더를 지워도 안의 레이어는 남아요.</li>
+          <li><b>애니메이션 탭</b>에서 폴더를 고르면 프레임 칸이 나와요. 칸을 클릭하고 위치를 옮기면 그 프레임에서 폴더 안 레이어가 <b>모두 같이</b> 움직여요.
+            각 레이어는 자기 프레임 그림(없으면 기본 이미지)을 그대로 쓰고, 레이어별 위치값은 여기에 더해져요. 프레임 수를 늘리면 그림이 모자란 레이어는 처음부터 반복돼요.</li>
+          <li>위치 창의 <b>4방향 같이 움직이기</b>가 켜져 있으면 한 방향에서 옮긴 값이 4방향 모두에 들어가요.</li>
+          <li>움직임 템플릿 표에도 📁 폴더 줄이 있어서, 폴더 줄에 적은 값은 안의 레이어 모두에 더해져요.</li>
+        </ul>
         <h3>기본 흐름</h3>
         <ol>
           <li><b>파츠 추가</b> — 머리, 옆머리, 얼굴, 눈, 옷 등 원하는 만큼 만들어요.</li>

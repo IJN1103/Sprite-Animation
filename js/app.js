@@ -49,15 +49,45 @@
         { id: 'walk', name: '걷기', fps: 8, loop: true, key: '', builtin: true }
       ],
       parts: [],
+      folders: [],
       images: {},
-      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false, baseFirst: true, onion: false }
+      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false, baseFirst: true, onion: false, linkDirs: true }
     };
   }
   let P = newProject();
-  const ui = { partId: null, stateId: 'idle', playing: true, t: 0, frame: 0 };
+  const ui = { partId: null, folderId: null, stateId: 'idle', playing: true, t: 0, frame: 0, mode: 'preview', sel: null };
 
   const getState = id => P.states.find(s => s.id === id) || P.states[0];
   const getPart = id => P.parts.find(p => p.id === id) || null;
+  // ── 폴더: P.folders = [{ id, name, visible, open, fo: {sid:{dir:{i:[dx,dy]}}}, len: {sid: 프레임 수} }], part.folder = 폴더 id
+  const getFolder = id => (id && (P.folders || []).find(f => f.id === id)) || null;
+  const folderOfPart = p => getFolder(p.folder);
+  /** 레이어 목록 순서 (위=앞): 폴더는 첫 레이어 자리에 묶음으로, 빈 폴더는 맨 위 */
+  function layerItems() {
+    const items = [], seen = new Set();
+    for (const f of P.folders || []) if (!P.parts.some(p => p.folder === f.id)) items.push({ type: 'folder', f, parts: [] });
+    for (const p of P.parts) {
+      const f = folderOfPart(p);
+      if (!f) { items.push({ type: 'part', p }); continue; }
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      items.push({ type: 'folder', f, parts: P.parts.filter(q => q.folder === f.id) });
+    }
+    return items;
+  }
+  const applyItems = items => { P.parts = items.flatMap(it => it.type === 'part' ? [it.p] : it.parts); };
+  function normalizeLayers() {
+    P.folders = P.folders || [];
+    for (const p of P.parts) if (p.folder && !getFolder(p.folder)) p.folder = null;
+    applyItems(layerItems());
+  }
+  /** 폴더 움직임: 그 프레임에서 폴더 안 레이어 전체에 더해지는 이동값 */
+  function folderOff(p, sid, dir, idx) {
+    const f = folderOfPart(p);
+    const o = f && f.fo && f.fo[sid] && f.fo[sid][dir] && f.fo[sid][dir][idx];
+    return o || null;
+  }
+  const folderLen = (f, sid) => (f.len && f.len[sid]) || 0;
   const selPart = () => getPart(ui.partId);
   // '기본' = 애니메이션이 아닌 정지 최종본 (파일명에 애니메이션 이름·넘버가 없는 파일)
   const BASE_STATE = () => ({ id: 'base', name: '기본', fps: 1, loop: false, key: '', builtin: true, still: true });
@@ -95,7 +125,13 @@
   }
   // 움직임 템플릿: state.motion = { n: 프레임 수, offs: { 파츠id: [[dx, dy], ...] } }
   const motionOf = sid => { const st = P.states.find(s => s.id === sid); return st && !st.still && st.motion && st.motion.on ? st.motion : null; };
-  const offAt = (m, partId, i) => { const a = m.offs && m.offs[partId]; return (a && a[i]) || [0, 0]; };
+  const offAt = (m, partId, i) => {
+    const a = m.offs && m.offs[partId], o = (a && a[i]) || [0, 0];
+    // 템플릿 표의 폴더 줄 값도 더함
+    const p = getPart(partId), fa = p && p.folder && m.foffs && m.foffs[p.folder], fo = fa && fa[i];
+    return fo ? [o[0] + fo[0], o[1] + fo[1]] : o;
+  };
+  const ownOffAt = (m, key, i, folder) => { const a = (folder ? m.foffs : m.offs) || {}; return (a[key] && a[key][i]) || [0, 0]; };
   /** 기본(정지) 이미지 찾기 (없으면 반대쪽 반전) → { id, flip } | null */
   function baseOf(part, dir, v) {
     const f = (v || activeV(part)).frames.base || {};
@@ -250,14 +286,18 @@
     }
     return null;
   }
-  const shown = p => p.visible && !hiddenBy(p);
+  const shown = p => p.visible && !(folderOfPart(p) && !folderOfPart(p).visible) && !hiddenBy(p);
   function frameCount(sid, dir) {
     let n = 0;
-    for (const p of P.parts) if (shown(p)) n = Math.max(n, partFrames(p, sid, dir).ids.length);
+    for (const p of P.parts) if (shown(p)) {
+      n = Math.max(n, partFrames(p, sid, dir).ids.length);
+      const f = folderOfPart(p);
+      if (f && !isStill(sid)) n = Math.max(n, folderLen(f, sid));
+    }
     return n;
   }
   const comp = document.createElement('canvas');
-  function compose(sid, dir, idx, target = comp) {
+  function compose(sid, dir, idx, target = comp, only = null) {
     const { w, h } = P.canvas;
     if (target.width !== w || target.height !== h) { target.width = w; target.height = h; }
     const c = target.getContext('2d');
@@ -265,7 +305,7 @@
     c.imageSmoothingEnabled = false;
     for (let i = P.parts.length - 1; i >= 0; i--) {
       const p = P.parts[i];
-      if (!shown(p)) continue;
+      if (!shown(p) || (only && !only.has(p.id))) continue;
       const r = partFrames(p, sid, dir);
       const { ids } = r;
       if (!ids.length) continue;
@@ -273,7 +313,9 @@
       const im = getImg(ids[k]);
       if (!im) continue;
       const flip = r.fl ? r.fl[k] : r.flip;
-      const [dx, dy] = r.offs ? r.offs[k] : [0, 0];
+      let [dx, dy] = r.offs ? r.offs[k] : [0, 0];
+      const ff = folderOff(p, sid, dir, idx);
+      if (ff) { dx += ff[0]; dy += ff[1]; }
       if (flip) {
         // 반전 상태에서도 이동은 화면 기준
         c.save(); c.translate(w, 0); c.scale(-1, 1);
@@ -311,13 +353,15 @@
 
   // ── 실행 취소 ───────────────────────────────────────────
   let undoStack = [], redoStack = [];
-  const snapshot = () => JSON.stringify({ name: P.name, canvas: P.canvas, states: P.states, parts: P.parts, settings: P.settings });
+  const snapshot = () => JSON.stringify({ name: P.name, canvas: P.canvas, states: P.states, parts: P.parts, folders: P.folders, settings: P.settings });
   function restore(snap) {
     const d = JSON.parse(snap);
     Object.assign(P, d);
     if (!getPart(ui.partId)) ui.partId = P.parts[0] ? P.parts[0].id : null;
     if (!P.states.some(s => s.id === ui.stateId)) ui.stateId = 'idle';
     if (!P.states.some(s => s.id === 'base')) P.states.unshift(BASE_STATE());
+    P.folders = P.folders || [];
+    if (ui.folderId && !getFolder(ui.folderId)) ui.folderId = null;
   }
   function pushUndo(snap) {
     undoStack.push(snap || snapshot());
@@ -342,6 +386,7 @@
   function mutate(fn, opts = {}) {
     pushUndo();
     fn();
+    normalizeLayers();
     changed(opts.editor !== false);
   }
   function changed(renderEditorToo = true) {
@@ -388,7 +433,7 @@
     const images = {};
     for (const id of used) if (P.images[id]) images[id] = P.images[id];
     return JSON.stringify({ app: 'sprite-parts-studio', version: 1, name: P.name, canvas: P.canvas, states: P.states,
-      parts: P.parts, settings: P.settings, images });
+      parts: P.parts, folders: P.folders, settings: P.settings, images });
   }
   function load(json) {
     const d = typeof json === 'string' ? JSON.parse(json) : json;
@@ -402,6 +447,8 @@
       images: d.images || {}
     };
     if (!P.states.some(s => s.id === 'base')) P.states = [BASE_STATE(), ...P.states];
+    P.folders = Array.isArray(d.folders) ? d.folders : [];
+    normalizeLayers();
     P.parts.forEach(p => {
       if (!Array.isArray(p.variants)) { p.variants = [{ num: 1, frames: p.frames || {} }]; p.active = 1; }
       delete p.frames;
@@ -411,6 +458,7 @@
     imgCache.clear();
     undoStack = []; redoStack = [];
     ui.partId = P.parts[0] ? P.parts[0].id : null;
+    ui.folderId = null; ui.sel = null;
     ui.stateId = 'idle';
     ui.t = 0;
     resetPlay();
@@ -995,7 +1043,7 @@
   function addPart(name) {
     mutate(() => {
       const p = createPart(name || '파츠 ' + (P.parts.length + 1));
-      ui.partId = p.id;
+      ui.partId = p.id; ui.folderId = null;
     });
     const inp = $('#edName');
     if (inp && !name) { inp.focus(); inp.select(); }
@@ -1024,53 +1072,152 @@
     forEachId(p, () => n++);
     return n;
   }
-  function renderParts() {
-    if (!P.parts.length) {
-      partList.innerHTML = '<li class="part-empty">아직 파츠가 없어요.<br>위의 버튼이나 이름 칩으로 추가하세요.</li>';
-      return;
-    }
-    partList.innerHTML = P.parts.map((p, i) => {
-      const src = firstImageOf(p);
-      const by = p.visible ? hiddenBy(p) : null;
-      return `<li class="part-item${p.id === ui.partId ? ' selected' : ''}${p.visible && !by ? '' : ' hidden-part'}" draggable="true" data-id="${p.id}" tabindex="0" aria-selected="${p.id === ui.partId}">
+  function partLi(p, canUp, canDown, inFolder) {
+    const src = firstImageOf(p);
+    const by = p.visible ? hiddenBy(p) : null;
+    const f = folderOfPart(p);
+    const off = !p.visible || by || (f && !f.visible);
+    const sel = p.id === ui.partId && !ui.folderId;
+    return `<li class="part-item${sel ? ' selected' : ''}${off ? ' hidden-part' : ''}${inFolder ? ' in-folder' : ''}" draggable="true" data-id="${p.id}" tabindex="0" aria-selected="${sel}">
         <span class="drag-handle" aria-hidden="true">⋮⋮</span>
         ${src ? `<img class="part-thumb" src="${src}" alt="">` : '<span class="part-thumb"></span>'}
         <span class="part-name">${esc(p.name)}</span>${by ? `<small class="hid-by" title="'${esc(by.name)}' 모양 ${by.active} 때문에 최종본에서 빠져 있어요">숨김</small>` : ''}
         ${p.variants.length > 1 ? `<button data-act="cyc" class="var-badge" title="모양 바꾸기 (${p.variants.map(v => v.num).join(', ')})" aria-label="모양 바꾸기, 지금 ${p.active}">#${p.active}</button>` : ''}
         <span class="part-count" title="전체 이미지 수">${totalFrames(p)}</span>
         <button data-act="vis" title="${p.visible ? '숨기기' : '보이기'}" aria-label="${p.visible ? '숨기기' : '보이기'}">${p.visible ? ICON.eye : ICON.eyeOff}</button>
-        <button data-act="up" title="앞으로" aria-label="앞으로" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button>
-        <button data-act="down" title="뒤로" aria-label="뒤로" ${i === P.parts.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
+        <button data-act="up" title="앞으로" aria-label="앞으로" ${canUp ? '' : 'disabled'}>${ICON.up}</button>
+        <button data-act="down" title="뒤로" aria-label="뒤로" ${canDown ? '' : 'disabled'}>${ICON.down}</button>
       </li>`;
+  }
+  function renderParts() {
+    if (!P.parts.length && !P.folders.length) {
+      partList.innerHTML = '<li class="part-empty">아직 파츠가 없어요.<br>위의 버튼이나 이름 칩으로 추가하세요.</li>';
+      return;
+    }
+    const items = layerItems();
+    partList.innerHTML = items.map((it, k) => {
+      const up = k > 0, down = k < items.length - 1;
+      if (it.type === 'part') return partLi(it.p, up, down, false);
+      const f = it.f, open = f.open !== false, sel = ui.folderId === f.id;
+      return `<li class="folder-item${sel ? ' selected' : ''}${f.visible === false ? ' hidden-part' : ''}" data-fid="${f.id}" tabindex="0" aria-selected="${sel}" aria-expanded="${open}" title="클릭해서 폴더 선택 · 레이어를 여기로 끌어다 놓으면 폴더에 들어가요">
+          <button data-act="fold" class="caret" aria-label="${open ? '접기' : '펼치기'}">${open ? '▾' : '▸'}</button>
+          <span class="ficon" aria-hidden="true">📁</span><span class="folder-name">${esc(f.name)}</span>
+          <span class="part-count" title="안에 있는 레이어 수">${it.parts.length}</span>
+          <button data-act="fvis" title="${f.visible === false ? '폴더 보이기' : '폴더 숨기기'}" aria-label="${f.visible === false ? '폴더 보이기' : '폴더 숨기기'}">${f.visible === false ? ICON.eyeOff : ICON.eye}</button>
+          <button data-act="fup" title="폴더를 앞으로" aria-label="폴더를 앞으로" ${up ? '' : 'disabled'}>${ICON.up}</button>
+          <button data-act="fdown" title="폴더를 뒤로" aria-label="폴더를 뒤로" ${down ? '' : 'disabled'}>${ICON.down}</button>
+        </li>` + (open ? (it.parts.length ? it.parts.map((p, j) => partLi(p, j > 0, j < it.parts.length - 1, true)).join('')
+          : '<li class="folder-empty">비어 있어요 — 레이어를 끌어다 놓거나 파츠 편집의 「폴더」에서 고르세요</li>') : '');
     }).join('');
   }
+  function moveLayer(kind, id, dir) {
+    const items = layerItems();
+    if (kind === 'part') {
+      const p = getPart(id);
+      if (p.folder) {
+        const a = items.find(x => x.type === 'folder' && x.f.id === p.folder).parts, i = a.indexOf(p), j = i + dir;
+        if (j < 0 || j >= a.length) return;
+        [a[i], a[j]] = [a[j], a[i]];
+      } else {
+        const i = items.findIndex(x => x.type === 'part' && x.p === p), j = i + dir;
+        if (j < 0 || j >= items.length) return;
+        [items[i], items[j]] = [items[j], items[i]];
+      }
+    } else {
+      const i = items.findIndex(x => x.type === 'folder' && x.f.id === id), j = i + dir;
+      if (j < 0 || j >= items.length) return;
+      [items[i], items[j]] = [items[j], items[i]];
+      // 빈 폴더는 위치를 레이어 순서로 표현할 수 없어 P.folders 순서만 바꿈
+    }
+    applyItems(items);
+  }
+  /** 레이어를 폴더에 넣기 (폴더 맨 아래로) / 빼기(folderId = null) */
+  function putInFolder(p, folderId) {
+    const items = layerItems();
+    const srcF = p.folder;
+    // 지금 자리에서 빼기
+    for (const it of items) if (it.type === 'folder') it.parts = it.parts.filter(q => q !== p);
+    let at = items.findIndex(x => x.type === 'part' && x.p === p);
+    if (at >= 0) items.splice(at, 1);
+    p.folder = folderId || null;
+    if (folderId) {
+      const it = items.find(x => x.type === 'folder' && x.f.id === folderId);
+      // 빈 폴더는 처음 넣는 레이어 자리로 옮겨서 앞뒤 순서가 바뀌지 않게
+      if (!it.parts.length && at >= 0) {
+        const fi = items.indexOf(it);
+        items.splice(fi, 1);
+        items.splice(fi < at ? at - 1 : at, 0, it);
+      }
+      // 원래 레이어 순서(앞뒤)를 지키며 넣음
+      const before = P.parts.indexOf(p);
+      const k = it.parts.findIndex(q => P.parts.indexOf(q) > before);
+      if (k < 0) it.parts.push(p); else it.parts.splice(k, 0, p);
+    } else {
+      // 폴더에서 빼면 그 폴더 바로 아래(뒤)에 둠
+      const k = items.findIndex(x => x.type === 'folder' && x.f.id === srcF);
+      items.splice(k >= 0 ? k + 1 : 0, 0, { type: 'part', p });
+    }
+    applyItems(items);
+  }
+  function selectPart(id) { ui.partId = id; ui.folderId = null; ui.sel = null; renderParts(); renderEditor(); }
+  function selectFolder(id) { ui.folderId = id; ui.sel = null; renderParts(); renderEditor(); }
+  function makeFolder() {
+    const names = new Set(P.folders.map(f => f.name));
+    let n = P.folders.length + 1;
+    while (names.has('폴더 ' + n)) n++;
+    return { id: 'f_' + uid(), name: '폴더 ' + n, visible: true, open: true, fo: {}, len: {} };
+  }
+  function addFolder() {
+    let f;
+    mutate(() => {
+      f = makeFolder();
+      P.folders.unshift(f);
+      ui.folderId = f.id; ui.sel = null;
+    });
+    const inp = $('#fdName');
+    if (inp) { inp.focus(); inp.select(); }
+    toast('폴더를 만들었어요. 이름을 정하고, 레이어를 폴더 위로 끌어다 놓아 묶으세요', 4500);
+  }
+  $('#btnAddFolder').addEventListener('click', addFolder);
   partList.addEventListener('click', e => {
+    const fli = e.target.closest('.folder-item');
+    if (fli) {
+      const f = getFolder(fli.dataset.fid);
+      const act = (e.target.closest('button') || {}).dataset ? (e.target.closest('button') || { dataset: {} }).dataset.act : null;
+      if (act === 'fold') { f.open = f.open === false; renderParts(); scheduleSave(); return; }
+      if (act === 'fvis') { mutate(() => { f.visible = f.visible === false; }); return; }
+      if (act === 'fup' || act === 'fdown') { mutate(() => moveLayer('folder', f.id, act === 'fup' ? -1 : 1), { editor: false }); return; }
+      if (ui.folderId !== f.id) selectFolder(f.id);
+      return;
+    }
     const li = e.target.closest('.part-item');
     if (!li) return;
     const id = li.dataset.id;
     const btn = e.target.closest('button');
-    const idx = P.parts.findIndex(p => p.id === id);
+    const p = getPart(id);
     if (btn) {
       const act = btn.dataset.act;
       if (act === 'cyc') {
-        const p = P.parts[idx], i = p.variants.findIndex(v => v.num === p.active);
+        const i = p.variants.findIndex(v => v.num === p.active);
         mutate(() => { p.active = p.variants[(i + 1) % p.variants.length].num; });
         return;
       }
-      if (act === 'vis') mutate(() => { P.parts[idx].visible = !P.parts[idx].visible; });
-      if (act === 'up' && idx > 0) mutate(() => { P.parts.splice(idx - 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
-      if (act === 'down' && idx < P.parts.length - 1) mutate(() => { P.parts.splice(idx + 1, 0, P.parts.splice(idx, 1)[0]); }, { editor: false });
+      if (act === 'vis') mutate(() => { p.visible = !p.visible; });
+      if (act === 'up' || act === 'down') mutate(() => moveLayer('part', id, act === 'up' ? -1 : 1), { editor: false });
       return;
     }
-    if (ui.partId !== id) { ui.partId = id; renderParts(); renderEditor(); }
+    if (ui.partId !== id || ui.folderId) selectPart(id);
+  });
+  partList.addEventListener('dblclick', e => {
+    if (e.target.closest('.folder-item') && !e.target.closest('button')) { const inp = $('#fdName'); if (inp) { inp.focus(); inp.select(); } }
   });
   partList.addEventListener('keydown', e => {
-    const li = e.target.closest('.part-item');
+    const li = e.target.closest('.part-item, .folder-item');
     if (!li || e.target !== li) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); li.click(); }
   });
 
-  // 파츠 드래그 정렬
+  // 레이어 드래그: 순서 바꾸기 / 폴더에 넣기·빼기
   let dragPartId = null;
   partList.addEventListener('dragstart', e => {
     const li = e.target.closest('.part-item');
@@ -1081,12 +1228,18 @@
     li.classList.add('dragging');
   });
   partList.addEventListener('dragend', () => { dragPartId = null; clearPartMarks(); renderParts(); });
-  const clearPartMarks = () => partList.querySelectorAll('.drop-before,.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+  const clearPartMarks = () => partList.querySelectorAll('.drop-before,.drop-after,.drop-into').forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into'));
   partList.addEventListener('dragover', e => {
     if (!dragPartId) return;
-    const li = e.target.closest('.part-item');
     e.preventDefault();
     clearPartMarks();
+    const fli = e.target.closest('.folder-item');
+    if (fli) {
+      const r = fli.getBoundingClientRect();
+      fli.classList.add(e.clientY < r.top + r.height * 0.3 ? 'drop-before' : 'drop-into');
+      return;
+    }
+    const li = e.target.closest('.part-item');
     if (li && li.dataset.id !== dragPartId) {
       const r = li.getBoundingClientRect();
       li.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
@@ -1096,16 +1249,41 @@
     if (!dragPartId) return;
     e.preventDefault();
     e.stopPropagation();
+    const p = getPart(dragPartId);
+    const fli = e.target.closest('.folder-item');
+    if (fli) {
+      const f = getFolder(fli.dataset.fid);
+      if (fli.classList.contains('drop-into')) {
+        if (p.folder !== f.id) { mutate(() => putInFolder(p, f.id)); toast(`'${p.name}'을(를) '${f.name}' 폴더에 넣었어요`); }
+      } else {
+        // 폴더 바로 위(앞)에, 폴더 밖으로
+        mutate(() => {
+          const items = layerItems();
+          for (const it of items) if (it.type === 'folder') it.parts = it.parts.filter(q => q !== p);
+          const at = items.findIndex(x => x.type === 'part' && x.p === p);
+          if (at >= 0) items.splice(at, 1);
+          p.folder = null;
+          items.splice(items.findIndex(x => x.type === 'folder' && x.f.id === f.id), 0, { type: 'part', p });
+          applyItems(items);
+        });
+      }
+      return;
+    }
     const li = e.target.closest('.part-item');
     if (!li || li.dataset.id === dragPartId) return;
     const before = li.classList.contains('drop-before');
-    const from = P.parts.findIndex(p => p.id === dragPartId);
+    const target = getPart(li.dataset.id);
+    const wasIn = p.folder;
     mutate(() => {
-      const [item] = P.parts.splice(from, 1);
-      let to = P.parts.findIndex(p => p.id === li.dataset.id);
+      // 놓은 자리의 레이어와 같은 폴더(또는 폴더 밖)로
+      const from = P.parts.indexOf(p);
+      P.parts.splice(from, 1);
+      p.folder = target.folder || null;
+      let to = P.parts.indexOf(target);
       if (!before) to++;
-      P.parts.splice(to, 0, item);
+      P.parts.splice(to, 0, p);
     }, { editor: false });
+    if (wasIn !== p.folder) toast(p.folder ? `'${p.name}'을(를) '${getFolder(p.folder).name}' 폴더에 넣었어요` : `'${p.name}'을(를) 폴더에서 뺐어요`);
   });
 
   // 파츠 프리셋 칩
@@ -1118,8 +1296,10 @@
   const stateTabs = $('#stateTabs');
   const stateSettings = $('#stateSettings');
   function renderStates() {
-    stateTabs.innerHTML = P.states.map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
-      '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>';
+    const anim = ui.mode === 'anim';
+    if (anim && getState(ui.stateId).still) ui.stateId = (P.states.find(s => !s.still) || P.states[0]).id;
+    stateTabs.innerHTML = P.states.filter(s => !(anim && s.still)).map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
+      (anim ? '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>' : '');
     const st = getState(ui.stateId);
     renderMotion(st);
     $('#stateFps').value = st.fps;
@@ -1158,7 +1338,9 @@
     const cols = [...Array(n).keys()];
     const manual = P.parts.filter(p => DIRS.some(d => { const a = vf(p)[st.id] && vf(p)[st.id][d]; return a && a.length; }));
     const noBase = P.parts.filter(p => !DIRS.some(d => baseOf(p, d)));
-    const same = i => { const vals = P.parts.map(p => fmtOff(offAt(m, p.id, i))); return vals.length && vals.every(v => v === vals[0]) ? vals[0] : ''; };
+    const same = i => { const vals = P.parts.map(p => fmtOff(ownOffAt(m, p.id, i))); return vals.length && vals.every(v => v === vals[0]) ? vals[0] : ''; };
+    const pRow = (p, inF) => `<tr class="${inF ? 'mt-in' : ''}${manual.includes(p) ? ' mt-manual" title="이 애니메이션에 직접 그린 프레임이 있어서 그 그림을 써요' : ''}"><th>${esc(p.name)}${manual.includes(p) ? ' <small>직접 그림</small>' : ''}</th>${cols.map(i => `<td><input data-p="${p.id}" data-i="${i}" value="${esc(fmtOff(ownOffAt(m, p.id, i)))}" placeholder="0" aria-label="${esc(p.name)} ${i + 1}프레임 이동"></td>`).join('')}</tr>`;
+    const fRow = f => `<tr class="mt-folder" title="폴더 줄 값은 안의 레이어 모두에 더해져요"><th>📁 ${esc(f.name)}</th>${cols.map(i => `<td><input data-f="${f.id}" data-i="${i}" value="${esc(fmtOff(ownOffAt(m, f.id, i, true)))}" placeholder="0" aria-label="폴더 ${esc(f.name)} ${i + 1}프레임 이동"></td>`).join('')}</tr>`;
     motionPanel.innerHTML = `<details class="motion"${open ? ' open' : ''}>
       <summary><b>움직임 템플릿</b> <span class="mt-state ${m.on ? 'on' : ''}">${m.on ? '켜짐' : '꺼짐'}</span>
         <small>기본(정지) 이미지 + 파츠별 이동으로 '${esc(st.name)}'을(를) 모든 모양에 자동으로 만들어요</small></summary>
@@ -1170,12 +1352,12 @@
           <button type="button" class="sm danger" id="mtClear">이동값 비우기</button>
         </div>
         <p class="mt-hint">칸의 숫자 = 위아래 이동 px (<b>1</b> = 1px 아래, <b>-1</b> = 위). 좌우도 옮기려면 <b>x,y</b> (예: <b>1,-1</b>). 빈칸 = 그대로.
-          특정 프레임만 다른 그림(눈 깜빡임 등)은 파츠 편집에서 그 프레임 칸에 그림을 놓으면 돼요.</p>
+          📁 폴더 줄에 적은 값은 그 폴더 안 레이어 모두에 더해져요. 특정 프레임만 다른 그림(눈 깜빡임 등)은 레이어 편집에서 그 프레임 칸에 그림을 놓으면 돼요.</p>
         <div class="mt-wrap"><table class="mt-table">
           <thead><tr><th>파츠</th>${cols.map(i => `<th>${i + 1}</th>`).join('')}</tr></thead>
           <tbody>
             <tr class="mt-all"><th title="입력하면 모든 파츠에 같은 값">전체</th>${cols.map(i => `<td><input data-p="*" data-i="${i}" value="${esc(same(i))}" placeholder="0" aria-label="전체 ${i + 1}프레임 이동"></td>`).join('')}</tr>
-            ${P.parts.map(p => `<tr${manual.includes(p) ? ' class="mt-manual" title="이 애니메이션에 직접 그린 프레임이 있어서 그 그림을 써요"' : ''}><th>${esc(p.name)}${manual.includes(p) ? ' <small>직접 그림</small>' : ''}</th>${cols.map(i => `<td><input data-p="${p.id}" data-i="${i}" value="${esc(fmtOff(offAt(m, p.id, i)))}" placeholder="0" aria-label="${esc(p.name)} ${i + 1}프레임 이동"></td>`).join('')}</tr>`).join('')}
+            ${layerItems().map(it => it.type === 'folder' ? fRow(it.f) + it.parts.map(p => pRow(p, true)).join('') : pRow(it.p, false)).join('')}
           </tbody></table></div>
         ${m.on && noBase.length ? `<p class="mt-warn">기본(정지) 이미지가 없는 파츠는 템플릿이 적용되지 않아요: ${noBase.map(p => esc(p.name)).join(', ')}</p>` : ''}
       </div></details>`;
@@ -1190,6 +1372,21 @@
       return;
     }
     if (t.id === 'mtN') { mutate(() => { ensureMotion(st).n = clamp(parseInt(t.value, 10) || 1, 1, 24); }); return; }
+    if (t.dataset.f) {
+      const o = parseOff(t.value);
+      if (!o) { toast('숫자 하나(위아래) 또는 x,y 형식으로 적어 주세요'); renderMotion(st); return; }
+      const i = +t.dataset.i;
+      t.value = fmtOff(o);
+      keepMotionDom = true;
+      mutate(() => {
+        const m = ensureMotion(st);
+        m.foffs = m.foffs || {};
+        const a = m.foffs[t.dataset.f] = m.foffs[t.dataset.f] || [];
+        while (a.length <= i) a.push([0, 0]);
+        a[i] = o;
+      });
+      return;
+    }
     if (t.dataset.p) {
       const o = parseOff(t.value);
       if (!o) { toast('숫자 하나(위아래) 또는 x,y 형식으로 적어 주세요'); renderMotion(st); return; }
@@ -1216,13 +1413,13 @@
       const lower = /하의|바지|치마|신발|다리|발|그림자/;
       mutate(() => {
         const m = ensureMotion(st);
-        m.on = true; m.n = 2; m.offs = {};
+        m.on = true; m.n = 2; m.offs = {}; m.foffs = {};
         for (const p of P.parts) m.offs[p.id] = lower.test(p.name) ? [[0, 0], [0, 0]] : [[0, 0], [0, 1]];
         if (st.fps > 4) st.fps = 3;
       });
       toast('숨쉬기 예시: 2번째 프레임에서 하체를 뺀 파츠가 1px 내려가요. 표에서 자유롭게 고치세요', 4500);
     }
-    if (e.target.id === 'mtClear') mutate(() => { ensureMotion(st).offs = {}; });
+    if (e.target.id === 'mtClear') mutate(() => { const m = ensureMotion(st); m.offs = {}; m.foffs = {}; });
   });
 
   stateTabs.addEventListener('click', e => {
@@ -1304,21 +1501,45 @@
   // ── 렌더: 파츠 편집 ─────────────────────────────────────
   const editor = $('#editor');
   let pendingSnap = null;
+  // 편집기에서 다루는 상태: 미리보기 탭 = 기본(정지), 애니메이션 탭 = 고른 애니메이션
+  const edSid = () => ui.mode === 'anim' ? ui.stateId : 'base';
+  const animStates = () => P.states.filter(s => !s.still);
+  const SM_ICON = k => ICON[k].replace('<svg', '<svg width="13" height="13"');
   function renderEditor() {
+    const f = getFolder(ui.folderId);
+    if (f) { ui.mode === 'anim' ? renderFolderAnim(f) : renderFolderEdit(f); return; }
     const p = selPart();
     if (!p) {
-      editor.innerHTML = `<div class="card-head"><h2>파츠 편집</h2></div>
-        <div class="empty">왼쪽에서 파츠를 추가하거나 선택하세요.<br><br>
-        <button class="primary" id="edAddFirst">+ 첫 파츠 만들기</button></div>`;
-      $('#edAddFirst').onclick = () => addPart('머리');
+      editor.innerHTML = `<div class="card-head"><h2>${ui.mode === 'anim' ? '애니메이션 편집' : '파츠 편집'}</h2></div>
+        <div class="empty">왼쪽에서 파츠나 폴더를 ${ui.mode === 'anim' ? '선택' : '추가하거나 선택'}하세요.<br><br>
+        ${ui.mode === 'anim' ? '' : '<button class="primary" id="edAddFirst">+ 첫 파츠 만들기</button>'}</div>`;
+      if ($('#edAddFirst')) $('#edAddFirst').onclick = () => addPart('머리');
       return;
     }
-    const st = getState(ui.stateId);
+    const variants = `<div class="state-pill">모양 (파츠넘버):
+        <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}${ui.mode === 'anim' ? '' : '<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button>'}</div>
+        ${ui.mode !== 'anim' && p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
+      </div>`;
+    if (ui.mode === 'anim') {
+      const st = getState(ui.stateId);
+      const f0 = folderOfPart(p);
+      editor.innerHTML = `
+        <div class="card-head"><h2>애니메이션 편집</h2></div>
+        <p class="ed-sub"><b>${esc(p.name)}</b> 레이어${f0 ? ` · 📁 ${esc(f0.name)} 폴더 안 (폴더 움직임이 함께 더해져요)` : ''}</p>
+        ${variants}
+        <div class="state-pill">애니메이션:
+          <div class="tabs" id="edStates">${animStates().map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
+        </div>
+        ${renderBaseStrip(p)}
+        ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
+      return;
+    }
+    const st = getState('base');
     editor.innerHTML = `
       <div class="card-head"><h2>파츠 편집</h2>
         <div class="btn-group">
-          <button id="edDup" class="sm" title="파츠 복제">${ICON.copy.replace('<svg', '<svg width="13" height="13"')} 복제</button>
-          <button id="edDel" class="sm danger" title="파츠 삭제">${ICON.trash.replace('<svg', '<svg width="13" height="13"')} 삭제</button>
+          <button id="edDup" class="sm" title="파츠 복제">${SM_ICON('copy')} 복제</button>
+          <button id="edDel" class="sm danger" title="파츠 삭제">${SM_ICON('trash')} 삭제</button>
         </div></div>
       <div class="ed-top">
         <label class="sr-only" for="edName">파츠 이름</label>
@@ -1328,22 +1549,70 @@
       <div class="ed-meta">
         <label title="파츠 이미지를 그릴 위치 (캔버스 왼쪽 위 기준)">위치 X <input type="number" id="edX" value="${p.x}" step="1"></label>
         <label>Y <input type="number" id="edY" value="${p.y}" step="1"></label>
+        <label title="레이어를 묶을 폴더">폴더 <select id="edFolder"><option value="">없음</option>${P.folders.map(x => `<option value="${x.id}" ${p.folder === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">+ 새 폴더…</option></select></label>
       </div>
-      <div class="state-pill">모양 (파츠넘버):
-        <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button></div>
-        ${p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
-      </div>
+      ${variants}
       ${renderHideRules(p)}
-      <div class="state-pill">편집 중인 애니메이션:
-        <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}${s.still ? ' (정지)' : ''}</button>`).join('')}</div>
-      </div>
       <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
         <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
         <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버</code><br>
-        애니메이션 이름·넘버를 빼면(<code>파츠이름_방향_파츠넘버</code>) 기본(정지) 최종본으로 들어가요
+        애니메이션 이름·넘버를 빼면(<code>파츠이름_방향_파츠넘버</code>) 기본(정지) 이미지로 들어가요
       </div>
-      ${st.still ? '' : renderBaseStrip(p)}
+      <p class="ed-sub"><b>기본(정지) 이미지</b> — 애니메이션 프레임은 위의 <b>[애니메이션]</b> 탭에서 편집해요.</p>
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
+  }
+  // 미리보기 탭: 폴더 설정
+  function renderFolderEdit(f) {
+    const mem = P.parts.filter(p => p.folder === f.id), rest = P.parts.filter(p => p.folder !== f.id);
+    editor.innerHTML = `
+      <div class="card-head"><h2>폴더 편집</h2>
+        <button id="fdDel" class="sm danger" title="폴더만 지우고 안의 레이어는 남겨요">${SM_ICON('trash')} 폴더 삭제</button></div>
+      <div class="ed-top">
+        <label class="sr-only" for="fdName">폴더 이름</label>
+        <input type="text" id="fdName" value="${esc(f.name)}" maxlength="30" spellcheck="false">
+        <label class="check"><input type="checkbox" id="fdVis" ${f.visible !== false ? 'checked' : ''}> 보이기</label>
+      </div>
+      <p class="ed-sub">안에 있는 레이어 (${mem.length})</p>
+      <div class="fd-members">${mem.map(p => `<span class="fd-chip">${esc(p.name)}<button data-act="fdout" data-id="${p.id}" aria-label="${esc(p.name)} 폴더에서 빼기" title="폴더에서 빼기">×</button></span>`).join('') || '<em class="ed-sub">아직 없어요</em>'}</div>
+      ${rest.length ? `<select id="fdAdd" aria-label="폴더에 레이어 넣기"><option value="">+ 레이어 넣기</option>${rest.map(p => `<option value="${p.id}">${esc(p.name)}${p.folder ? ` (지금 ${esc(getFolder(p.folder).name)})` : ''}</option>`).join('')}</select>` : ''}
+      <p class="hint">레이어 목록에서 레이어를 <b>폴더 위로 끌어다 놓아도</b> 들어가요. 폴더를 고른 채 <b>[애니메이션]</b> 탭으로 가면, 프레임마다 위치를 정해 안의 레이어를 <b>한꺼번에</b> 움직일 수 있어요.</p>`;
+  }
+  // 애니메이션 탭: 폴더 움직임 (프레임 수 + 프레임별 위치)
+  const foldCanvas = document.createElement('canvas');
+  function renderFolderAnim(f) {
+    const st = getState(ui.stateId);
+    const mem = P.parts.filter(p => p.folder === f.id);
+    const only = new Set(mem.map(p => p.id));
+    // 칸 수 = 폴더에 정한 프레임 수와 안의 레이어 프레임 수 중 큰 값
+    const memMax = Math.max(0, ...DIRS.flatMap(d => mem.map(p => partFrames(p, st.id, d).ids.length)));
+    const len = Math.max(folderLen(f, st.id), memMax);
+    const rows = DIRS.map(d => {
+      const slots = [...Array(len).keys()].map(i => {
+        const src = mem.length ? compose(st.id, d, i, foldCanvas, only).toDataURL() : '';
+        const o = (f.fo && f.fo[st.id] && f.fo[st.id][d] && f.fo[st.id][d][i]) || null;
+        const sel = ui.sel && ui.sel.folder === f.id && ui.sel.sid === st.id && ui.sel.dir === d && ui.sel.i === i;
+        return `<div class="fslot${sel ? ' sel' : ''}" data-fi="${i}" tabindex="0" role="button" title="${i + 1}번 프레임 — 클릭해서 폴더 위치 조정">
+          ${src ? `<img src="${src}" alt="">` : ''}<span class="no">${i + 1}</span>${offBadge(o)}</div>`;
+      }).join('');
+      return `<div class="sector folder-sector" data-dir="${d}">
+        <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${len}프레임</span></div>
+        ${len ? `<div class="fslots">${slots}</div>` : '<p class="mslot-hint" style="padding:10px">폴더에 레이어를 넣으면 칸이 생겨요</p>'}
+        ${fposPanel(null, st, d, len, false, f)}</div>`;
+    }).join('');
+    editor.innerHTML = `
+      <div class="card-head"><h2>애니메이션 편집</h2></div>
+      <div class="ed-meta"><label>📁 폴더 이름 <input type="text" id="fdName" value="${esc(f.name)}" maxlength="30"></label></div>
+      <p class="ed-sub">안의 레이어 ${mem.length}개(${mem.map(p => esc(p.name)).join(', ') || '없음'})가 같이 움직여요</p>
+      <div class="state-pill">애니메이션:
+        <div class="tabs" id="edStates">${animStates().map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
+      </div>
+      <div class="ed-meta">
+        <label title="안의 레이어 프레임보다 길게 움직이고 싶을 때 늘리세요. 레이어 그림이 모자라면 처음부터 반복돼요">프레임 수 <input type="number" id="fdLen" min="${memMax}" max="120" value="${len}"></label>
+        ${memMax ? `<small class="muted">레이어 프레임 ${memMax}개</small>` : ''}
+        ${f.fo && f.fo[st.id] || f.len && f.len[st.id] ? '<button class="sm danger" id="fdClearMove">이 애니메이션 폴더 움직임 비우기</button>' : ''}
+      </div>
+      <p class="hint">프레임 칸을 클릭하고 위치를 옮기면 그 프레임에서 폴더 안 레이어가 <b>모두 같이</b> 움직여요. 각 레이어는 자기 프레임 그림(없으면 기본 이미지)을 그대로 쓰고, 레이어별 위치값은 여기에 더해져요.</p>
+      ${rows}`;
   }
   function renderHideRules(p) {
     const v = activeV(p);
@@ -1416,12 +1685,27 @@
     return t.length ? ` style="transform:${t.join(' ')}"` : '';
   }
   const offBadge = o => o && (o[0] || o[1]) ? `<span class="offb" title="위치 조정 X ${o[0]}, Y ${o[1]}">${o[0] ? (o[0] > 0 ? '→' : '←') + Math.abs(o[0]) : ''}${o[1] ? (o[1] > 0 ? '↓' : '↑') + Math.abs(o[1]) : ''}</span>` : '';
-  function fposPanel(p, st, d, count, motionSlot) {
-    if (!ui.sel || ui.sel.part !== p.id || ui.sel.sid !== st.id || ui.sel.dir !== d || ui.sel.i >= count) return '';
-    const i = ui.sel.i;
-    const o = foOf(activeV(p), st.id, d)[i] || [0, 0];
+  // 선택 대상(레이어 또는 폴더)의 위치값 읽기/쓰기
+  const ffoOf = (f, sid, dir) => (f.fo && f.fo[sid] && f.fo[sid][dir]) || {};
+  function setFfo(f, sid, dir, i, o) {
+    f.fo = f.fo || {}; f.fo[sid] = f.fo[sid] || {}; f.fo[sid][dir] = f.fo[sid][dir] || {};
+    if (o && (o[0] || o[1])) f.fo[sid][dir][i] = [o[0], o[1]]; else delete f.fo[sid][dir][i];
+  }
+  const selTarget = () => {
+    if (!ui.sel) return null;
+    if (ui.sel.folder) { const f = getFolder(ui.sel.folder); return f && { get: (d, i) => ffoOf(f, ui.sel.sid, d)[i], set: (d, i, o) => setFfo(f, ui.sel.sid, d, i, o) }; }
+    const p = getPart(ui.sel.part);
+    return p && { get: (d, i) => foOf(activeV(p), ui.sel.sid, d)[i], set: (d, i, o) => setFo(activeV(p), ui.sel.sid, d, i, o) };
+  };
+  function fposPanel(p, st, d, count, motionSlot, folder) {
+    const s0 = ui.sel;
+    if (!s0 || s0.sid !== st.id || s0.dir !== d || s0.i >= count) return '';
+    if (folder ? s0.folder !== folder.id : (s0.folder || s0.part !== p.id)) return '';
+    const i = s0.i;
+    const o = selTarget().get(d, i) || [0, 0];
+    const link = P.settings.linkDirs;
     return `<div class="fpos" data-dir="${d}">
-      <div class="fpos-row"><b>${i + 1}번 프레임 위치</b><span class="muted">${esc(p.name)} · ${DIR_LABEL[d]} · ${esc(st.name)}</span>
+      <div class="fpos-row"><b>${i + 1}번 프레임 위치</b><span class="muted">${folder ? '📁 ' + esc(folder.name) + ' 폴더 전체' : esc(p.name)} · ${link ? '4방향 같이' : DIR_LABEL[d]} · ${esc(st.name)}</span>
         <button class="sm" data-act="fpclose" title="선택 해제">닫기</button></div>
       <div class="fpos-row">
         <label>X <input type="number" id="fpX" value="${o[0]}" step="1"></label>
@@ -1430,28 +1714,28 @@
           <button class="sm" data-act="nd" data-nd="-1,0" aria-label="왼쪽으로 1px">←</button><button class="sm" data-act="nd" data-nd="0,-1" aria-label="위로 1px">↑</button><button class="sm" data-act="nd" data-nd="0,1" aria-label="아래로 1px">↓</button><button class="sm" data-act="nd" data-nd="1,0" aria-label="오른쪽으로 1px">→</button>
         </span>
         <button class="sm" data-act="fpzero" ${o[0] || o[1] ? '' : 'disabled'}>원위치</button>
-        <button class="sm" data-act="fpall" title="같은 번호 프레임의 다른 방향(앞·뒤·왼쪽·오른쪽)에도 같은 값">모든 방향에</button>
+        ${link ? '' : '<button class="sm" data-act="fpall" title="같은 번호 프레임의 다른 방향(앞·뒤·왼쪽·오른쪽)에도 같은 값">모든 방향에</button>'}
         ${motionSlot ? '<button class="sm" data-act="mrep" title="이 프레임만 다른 그림으로 교체">그림 교체</button>' : ''}
       </div>
-      <p class="muted">선택한 썸네일에서 키보드 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>로도 1px씩 움직여요 (<kbd>Shift</kbd>+방향키 = 4px). 최종본이 이 프레임에서 멈춰 있어 바로 확인돼요.</p>
+      <label class="check link-dirs" title="켜면 앞·뒤·왼쪽·오른쪽의 같은 번호 프레임이 함께 움직여요"><input type="checkbox" id="fpLink" ${link ? 'checked' : ''}> 4방향 같이 움직이기</label>
+      <p class="muted">선택한 칸에서 키보드 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>로도 1px씩 움직여요 (<kbd>Shift</kbd>+방향키 = 4px). 가운데 미리보기가 이 프레임에서 멈춰 있어 바로 확인돼요.</p>
     </div>`;
   }
-  function selectFrame(p, d, i) {
-    ui.sel = { part: p.id, sid: ui.stateId, dir: d, i };
-    const st = getState(ui.stateId);
+  function selectFrame(p, d, i, folder) {
+    ui.sel = folder ? { folder: folder.id, sid: edSid(), dir: d, i } : { part: p.id, sid: edSid(), dir: d, i };
+    const st = getState(edSid());
     if (!st.still) { ui.playing = false; ui.frame = i; syncPlayBtn(); }
     renderEditor();
     const th = editor.querySelector(`.sector[data-dir="${d}"] [data-fi="${i}"]`);
     if (th) th.focus({ preventScroll: true });
   }
   function nudgeSel(dx, dy, abs) {
-    const p = selPart();
-    if (!p || !ui.sel) return;
-    const { sid, dir, i } = ui.sel;
-    const v = activeV(p);
-    const o = foOf(v, sid, dir)[i] || [0, 0];
+    const T = selTarget();
+    if (!T) return;
+    const { dir, i } = ui.sel;
+    const o = T.get(dir, i) || [0, 0];
     const n = abs ? [dx, dy] : [o[0] + dx, o[1] + dy];
-    mutate(() => { setFo(v, sid, dir, i, n); });
+    mutate(() => { for (const d of P.settings.linkDirs ? DIRS : [dir]) T.set(d, i, n); });
     const th = editor.querySelector(`.sector[data-dir="${dir}"] [data-fi="${i}"]`);
     if (th) th.focus({ preventScroll: true });
   }
@@ -1488,10 +1772,43 @@
   // 편집기 이벤트 (위임)
   let fileTarget = null; // {dir} 또는 'bulk'
   const fileImages = $('#fileImages');
+  // 위치 창 공통 버튼 (레이어·폴더 둘 다)
+  function fposClick(btn, dir) {
+    const act = btn.dataset.act;
+    if (act === 'nd') { const [x, y] = btn.dataset.nd.split(',').map(Number); nudgeSel(x, y); return true; }
+    if (act === 'fpzero') { nudgeSel(0, 0, true); return true; }
+    if (act === 'fpclose') { ui.sel = null; renderEditor(); return true; }
+    if (act === 'fpall' && ui.sel) {
+      const T = selTarget(), i = ui.sel.i, o = T.get(dir, i) || [0, 0];
+      mutate(() => { for (const d2 of DIRS) T.set(d2, i, o); });
+      toast(`${i + 1}번 프레임 위치(X ${o[0]}, Y ${o[1]})를 모든 방향에 적용했어요`);
+      return true;
+    }
+    return false;
+  }
   editor.addEventListener('click', e => {
+    const t = e.target;
+    const F = getFolder(ui.folderId);
+    if (F) {
+      if (t.closest('#fdDel')) {
+        if (!confirm(`'${F.name}' 폴더를 지울까요? 안의 레이어는 그대로 남아요.`)) return;
+        mutate(() => { P.parts.forEach(p => { if (p.folder === F.id) p.folder = null; }); P.folders = P.folders.filter(x => x !== F); ui.folderId = null; });
+        toast('폴더를 지웠어요 (Ctrl+Z로 되돌리기)');
+        return;
+      }
+      const out = t.closest('[data-act=fdout]');
+      if (out) { mutate(() => putInFolder(getPart(out.dataset.id), null)); return; }
+      if (t.closest('#fdClearMove')) { mutate(() => { if (F.fo) delete F.fo[ui.stateId]; if (F.len) delete F.len[ui.stateId]; ui.sel = null; }); return; }
+      const tab = t.closest('#edStates button');
+      if (tab) { ui.stateId = tab.dataset.id; ui.t = 0; ui.sel = null; renderStates(); renderEditor(); return; }
+      const fs = t.closest('.fslot');
+      if (fs) { selectFrame(null, fs.closest('.sector').dataset.dir, +fs.dataset.fi, F); return; }
+      const b = t.closest('button'), sec = t.closest('.sector');
+      if (b && sec) fposClick(b, sec.dataset.dir);
+      return;
+    }
     const p = selPart();
     if (!p) return;
-    const t = e.target;
     if (t.closest('#edDup')) {
       mutate(() => {
         const c = JSON.parse(JSON.stringify(p));
@@ -1542,36 +1859,27 @@
     const dir = sec.dataset.dir;
     const act = btn.dataset.act;
     if (act === 'add') { fileTarget = { dir }; fileImages.click(); }
-    if (act === 'nd') { const [x, y] = btn.dataset.nd.split(',').map(Number); nudgeSel(x, y); return; }
-    if (act === 'fpzero') { nudgeSel(0, 0, true); return; }
-    if (act === 'fpclose') { ui.sel = null; renderEditor(); return; }
-    if (act === 'fpall' && ui.sel) {
-      const { sid, i } = ui.sel;
-      const v = activeV(p), o = foOf(v, sid, dir)[i] || [0, 0];
-      mutate(() => { for (const d2 of DIRS) setFo(v, sid, d2, i, o); });
-      toast(`${i + 1}번 프레임 위치(X ${o[0]}, Y ${o[1]})를 모든 방향에 적용했어요`);
-      return;
-    }
+    if (fposClick(btn, dir)) return;
     if (act === 'mrep' && ui.sel) { fileTarget = { dir, slot: ui.sel.i }; fileImages.click(); return; }
-    if (act === 'bdel') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, true); }); toast(`${DIR_LABEL[dir]} 칸의 1번 기본 이미지를 뺐어요 ('+ 기본을 1번에'로 다시 넣기)`); return; }
-    if (act === 'bin') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, false); }); return; }
-    if (act === 'clear') mutate(() => { sector(p, ui.stateId, dir).length = 0; });
+    if (act === 'bdel') { mutate(() => { setNoBase(activeV(p), edSid(), dir, true); }); toast(`${DIR_LABEL[dir]} 칸의 1번 기본 이미지를 뺐어요 ('+ 기본을 1번에'로 다시 넣기)`); return; }
+    if (act === 'bin') { mutate(() => { setNoBase(activeV(p), edSid(), dir, false); }); return; }
+    if (act === 'clear') mutate(() => { sector(p, edSid(), dir).length = 0; });
     if (act === 'del') {
       const th = btn.closest('.thumb');
       const i = +th.dataset.i, fi = +th.dataset.fi;
-      mutate(() => { sector(p, ui.stateId, dir).splice(i, 1); foShift(activeV(p), ui.stateId, dir, fi, -1); });
+      mutate(() => { sector(p, edSid(), dir).splice(i, 1); foShift(activeV(p), edSid(), dir, fi, -1); });
     }
   });
   editor.addEventListener('keydown', e => {
     const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (k && e.target.matches && e.target.matches('.thumb.sel, .mslot.sel')) {
+    if (k && e.target.matches && e.target.matches('.thumb.sel, .mslot.sel, .fslot.sel')) {
       e.preventDefault(); e.stopPropagation();
       const n = e.shiftKey ? 4 : 1;
       nudgeSel(k[0] * n, k[1] * n);
       return;
     }
     if (e.key === 'Escape' && ui.sel) { ui.sel = null; renderEditor(); return; }
-    if ((e.target.id === 'bulkDrop' || e.target.classList.contains('mslot')) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
+    if ((e.target.id === 'bulkDrop' || e.target.classList.contains('mslot') || e.target.classList.contains('fslot')) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
   });
   fileImages.addEventListener('change', () => {
     const files = [...fileImages.files];
@@ -1579,36 +1887,64 @@
     if (!files.length) return;
     if (fileTarget === 'bulk') bulkAdd(files);
     else if (fileTarget && fileTarget.slot != null && selPart()) slotFromFiles(selPart(), fileTarget.dir, fileTarget.slot, files);
-    else if (fileTarget && selPart()) addToSector(ui.partId, ui.stateId, fileTarget.dir, files);
+    else if (fileTarget && selPart()) addToSector(ui.partId, edSid(), fileTarget.dir, files);
   });
-  editor.addEventListener('focusin', e => { if (['edName', 'edX', 'edY'].includes(e.target.id)) pendingSnap = snapshot(); });
+  editor.addEventListener('focusin', e => { if (['edName', 'edX', 'edY', 'fdName'].includes(e.target.id)) pendingSnap = snapshot(); });
   editor.addEventListener('input', e => {
+    const F = getFolder(ui.folderId);
+    if (F) { if (e.target.id === 'fdName') { F.name = e.target.value || '폴더'; renderParts(); } return; }
     const p = selPart();
     if (!p) return;
     if (e.target.id === 'edName') { p.name = e.target.value || '파츠'; renderParts(); }
     if (e.target.id === 'edX') p.x = parseInt(e.target.value, 10) || 0;
     if (e.target.id === 'edY') p.y = parseInt(e.target.value, 10) || 0;
   });
+  // 위치 X/Y 칸 (레이어·폴더 공통)
+  function fposInput() {
+    const T = selTarget();
+    if (!T || !ui.sel) return;
+    const { dir, i } = ui.sel;
+    const o = [parseInt($('#fpX').value, 10) || 0, parseInt($('#fpY').value, 10) || 0];
+    mutate(() => { for (const d of P.settings.linkDirs ? DIRS : [dir]) T.set(d, i, o); }, { editor: false });
+    // 다음 칸으로 옮긴 포커스가 끊기지 않게 다시 그린 뒤 되돌림
+    setTimeout(() => {
+      const id = document.activeElement && document.activeElement.id;
+      renderEditor();
+      if (id === 'fpX' || id === 'fpY') $('#' + id).focus();
+    }, 0);
+  }
   editor.addEventListener('change', e => {
+    const id = e.target.id;
+    if (id === 'fpLink') { mutate(() => { P.settings.linkDirs = e.target.checked; }); return; }
+    if (id === 'fpX' || id === 'fpY') { fposInput(); return; }
+    const F = getFolder(ui.folderId);
+    if (F) {
+      if (id === 'fdName') { if (pendingSnap) pushUndo(pendingSnap); pendingSnap = null; changed(true); return; }
+      if (id === 'fdVis') { mutate(() => { F.visible = e.target.checked; }); return; }
+      if (id === 'fdAdd' && e.target.value) { const q = getPart(e.target.value); mutate(() => putInFolder(q, F.id)); toast(`'${q.name}'을(를) '${F.name}' 폴더에 넣었어요`); return; }
+      if (id === 'fdLen') {
+        const n = Math.max(0, Math.min(120, parseInt(e.target.value, 10) || 0));
+        const mem = P.parts.filter(p => p.folder === F.id);
+        const memMax = Math.max(0, ...DIRS.flatMap(d => mem.map(p => partFrames(p, ui.stateId, d).ids.length)));
+        mutate(() => { F.len = F.len || {}; if (n > memMax) F.len[ui.stateId] = n; else delete F.len[ui.stateId]; });
+        return;
+      }
+      return;
+    }
     const p = selPart();
     if (!p) return;
+    if (id === 'edFolder') {
+      const v = e.target.value;
+      if (v === '__new') {
+        mutate(() => { const f = makeFolder(); P.folders.push(f); putInFolder(p, f.id); });
+        toast(`새 폴더를 만들고 '${p.name}'을(를) 넣었어요. 레이어 목록에서 폴더 이름을 바꿀 수 있어요`);
+      } else mutate(() => putInFolder(p, v || null));
+      return;
+    }
     if (['edName', 'edX', 'edY'].includes(e.target.id)) {
       if (pendingSnap) pushUndo(pendingSnap);
       pendingSnap = snapshot();
       changed(false);
-    }
-    if (e.target.id === 'fpX' || e.target.id === 'fpY') {
-      const { sid, dir, i } = ui.sel || {};
-      if (!ui.sel) return;
-      const o = [parseInt($('#fpX').value, 10) || 0, parseInt($('#fpY').value, 10) || 0];
-      mutate(() => { setFo(activeV(p), sid, dir, i, o); }, { editor: false });
-      // 다음 칸으로 옮긴 포커스가 끊기지 않게 다시 그린 뒤 되돌림
-      setTimeout(() => {
-        const id = document.activeElement && document.activeElement.id;
-        renderEditor();
-        if (id === 'fpX' || id === 'fpY') $('#' + id).focus();
-      }, 0);
-      return;
     }
     if (e.target.id === 'edVis') mutate(() => { p.visible = e.target.checked; }, { editor: false });
     if (e.target.id === 'hrAdd' && e.target.value) {
@@ -2223,7 +2559,7 @@
       });
       p.active = keep;
       partsOut.push({ name: p.name, layer: layer + 1, layer_note: layer === 0 ? '맨 앞' : layer === P.parts.length - 1 ? '맨 뒤' : '', visible: p.visible, hidden_by_rule: hiddenBy(p) ? hiddenBy(p).name : null,
-        position: { x: p.x, y: p.y }, active_shape: p.active, shapes });
+        position: { x: p.x, y: p.y }, folder: p.folder && getFolder(p.folder) ? getFolder(p.folder).name : null, active_shape: p.active, shapes });
     });
     // 3) 최종 합성 프레임 PNG + 미리보기 GIF + 시트
     const animsOut = [];
@@ -2258,7 +2594,7 @@
         all4 = `preview/${fname(st.name)}_4dir.gif`;
         add(all4, gifFrom(cells, n, 4, 8, st.fps, T));
       }
-      const m = st.motion && st.motion.on ? { frames: st.motion.n, offsets_per_part: Object.fromEntries(P.parts.map(p => [p.name, [...Array(st.motion.n).keys()].map(i => { const o = offAt(st.motion, p.id, i); return { x: o[0], y: o[1] }; })])) } : null;
+      const m = st.motion && st.motion.on ? { frames: st.motion.n, note: '파츠별 값에는 폴더 줄 값이 이미 더해져 있어요', offsets_per_part: Object.fromEntries(P.parts.map(p => [p.name, [...Array(st.motion.n).keys()].map(i => { const o = offAt(st.motion, p.id, i); return { x: o[0], y: o[1] }; })])) } : null;
       animsOut.push({ name: st.name, kind: st.still ? '정지 최종본' : '애니메이션', fps: st.still ? null : st.fps, loop_while_key_held: !!st.loop, test_key: st.key ? keyLabel(st.key) : null,
         motion_template: m, final: fin, preview_4dir_gif: all4 });
     }
@@ -2281,6 +2617,14 @@
         explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 빈 애니메이션은 아이들로 대체(설정에 따라), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
       },
       animations: animsOut, parts: partsOut,
+      folders: P.folders.map(f => ({
+        name: f.name, visible: f.visible !== false, members_front_to_back: P.parts.filter(p => p.folder === f.id).map(p => p.name),
+        explain: '폴더 움직임: 그 애니메이션·방향·프레임에서 폴더 안 레이어 모두에 (x,y)를 더해요. 레이어 각자의 offset 위에 더해짐.',
+        movement: Object.fromEntries(P.states.filter(st => !st.still).map(st => [st.name, {
+          frames_at_least: folderLen(f, st.id) || null,
+          offsets: Object.fromEntries(DIRS.map(d => [d, Object.entries((f.fo && f.fo[st.id] && f.fo[st.id][d]) || {}).filter(([, o]) => o && (o[0] || o[1])).map(([i, o]) => ({ frame: +i + 1, x: o[0], y: o[1] }))]).filter(([, a]) => a.length))
+        }]).filter(([, v]) => v.frames_at_least || Object.keys(v.offsets).length))
+      })),
       files: { 'project.sprite.json': '사이트에서 다시 열 수 있는 원본 프로젝트', 'images/': '올린 원본 파츠 이미지', 'final_frames/': '모든 파츠를 합성한 최종 프레임 (1배, 애니메이션/방향/번호)', 'preview/': '4배 확대 미리보기 GIF와 1배 스프라이트 시트 (행 순서는 README 참고)' }
     };
     add('manifest.json', JSON.stringify(manifest, null, 2));
@@ -2305,9 +2649,20 @@
       for (const [pn, arr] of Object.entries(a.motion_template.offsets_per_part)) L.push(`| ${pn} | ${arr.map(o => `${o.x},${o.y}`).join(' | ')} |`);
       L.push('');
     }
+    if (m.folders.length) {
+      L.push('## 폴더 (레이어 묶음)', '', '폴더 움직임 = 그 프레임에서 폴더 안 레이어 **모두**에 더하는 이동(x,y px). 아래 파츠별 프레임의 "이동"은 폴더 움직임을 뺀 레이어 자신의 값이에요.', '');
+      for (const f of m.folders) {
+        L.push(`### 📁 ${f.name}${f.visible ? '' : ' (숨김)'}`, `- 안의 레이어(앞→뒤): ${f.members_front_to_back.join(', ') || '없음'}`);
+        for (const [an, mv] of Object.entries(f.movement)) {
+          L.push(`- '${an}'${mv.frames_at_least ? ` · 프레임 수 최소 ${mv.frames_at_least}` : ''}`);
+          for (const [d, arr] of Object.entries(mv.offsets)) L.push(`  - ${DIR_KO[d]}: ${arr.map(o => `${o.frame}번(${o.x},${o.y})`).join(' ')}`);
+        }
+        L.push('');
+      }
+    }
     L.push('## 파츠 (위에서부터 앞 레이어)', '');
     for (const p of m.parts) {
-      L.push(`### ${p.layer}. ${p.name}${p.layer_note ? ` (${p.layer_note})` : ''}`, `- 위치: x ${p.position.x}, y ${p.position.y} · 보이기: ${p.visible ? '예' : '아니오'}${p.hidden_by_rule ? ` · 지금 '${p.hidden_by_rule}' 규칙 때문에 숨김` : ''}`,
+      L.push(`### ${p.layer}. ${p.name}${p.layer_note ? ` (${p.layer_note})` : ''}`, `- 위치: x ${p.position.x}, y ${p.position.y}${p.folder ? ` · 폴더: ${p.folder}` : ''} · 보이기: ${p.visible ? '예' : '아니오'}${p.hidden_by_rule ? ` · 지금 '${p.hidden_by_rule}' 규칙 때문에 숨김` : ''}`,
         `- 모양(파츠넘버): ${p.shapes.map(s => s.shape).join(', ')} · 최종본에 쓰는 모양: ${p.active_shape}`);
       for (const sh of p.shapes) {
         L.push('', `**모양 ${sh.shape}**${sh.in_use ? ' (사용 중)' : ''}${sh.hides_while_used.length ? ` — 이 모양일 때 숨기는 파츠: ${sh.hides_while_used.map(h => `${h.part} ${h.shape === 'all' ? '(전체)' : h.shape}`).join(', ')}` : ''}`, '');
@@ -2470,6 +2825,29 @@
   }
   $('#btnSample').addEventListener('click', loadSample);
 
+  // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
+  const modeBar = $('.mode-bar');
+  function setMode(m, quiet) {
+    if (m !== 'anim') m = 'preview';
+    ui.mode = m; ui.sel = null;
+    document.body.classList.toggle('mode-preview', m === 'preview');
+    document.body.classList.toggle('mode-anim', m === 'anim');
+    modeBar.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+    try { localStorage.setItem('sps-mode', m); } catch (e) { /* 저장 못 해도 괜찮음 */ }
+    if (m === 'anim') {
+      if (getState(ui.stateId).still) ui.stateId = (P.states.find(s => !s.still) || P.states[0]).id;
+    }
+    ui.t = 0;
+    if (!quiet) { renderStates(); renderParts(); renderEditor(); }
+  }
+  modeBar.addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+  modeBar.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const m = ui.mode === 'anim' ? 'preview' : 'anim';
+    setMode(m); modeBar.querySelector(`[data-mode="${m}"]`).focus();
+  });
+  try { setMode(localStorage.getItem('sps-mode'), true); } catch (e) { setMode('preview', true); }
+
   // ── 시작 ────────────────────────────────────────────────
   async function init() {
     try {
@@ -2487,5 +2865,5 @@
   init();
 
   // 테스트/디버그용
-  window.__SPS = { get project() { return P; }, ui, play, loadSample, compose, frameCount, parseName, guessName, runExport, placeFiles };
+  window.__SPS = { get project() { return P; }, ui, setMode, play, loadSample, compose, frameCount, parseName, guessName, runExport, placeFiles };
 })();
