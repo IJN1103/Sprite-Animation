@@ -392,3 +392,7 @@ label.check { color: var(--text); }
 .mslot .del { position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; border: none; border-radius: 5px; background: rgba(255,255,255,.9); color: var(--danger, #d33); display: grid; place-items: center; padding: 0; }
 .mslot .del svg { width: 12px; height: 12px; }
 .mslot-hint { margin: 0; padding: 0 10px 8px; font-size: 11.5px; color: var(--muted); }
+
+/* 1번 = 기본(정지) 이미지 */
+.thumb.bfirst { cursor: default; border: 1.5px solid #9fbcf5; }
+.thumb.bfirst .btag { position: absolute; left: 3px; bottom: 3px; font-size: 9.5px; font-weight: 700; color: #fff; background: var(--primary-600); border-radius: 3px; padding: 0 3px; }

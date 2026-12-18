@@ -50,7 +50,7 @@
       ],
       parts: [],
       images: {},
-      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false }
+      settings: { zoom: 0, playZoom: 4, speed: 60, bg: 'checker', bgColor: '#2b3445', mirror: true, idleFallback: true, grid: false, baseFirst: true }
     };
   }
   let P = newProject();
@@ -137,12 +137,53 @@
   }
 
   // ── 프레임 해석 / 합성 ──────────────────────────────────
+  // ── 애니메이션 1번 프레임 = 기본(정지) 이미지 (복사가 아니라 연결: 기본을 바꾸면 같이 바뀜) ──
+  const f1Cache = new Map();
+  /** 이 이미지가 스스로 '1번 프레임'인지: 파일명 애니넘버가 1이거나, 애니메이션의 정지 파일 */
+  function claimsFirst(id) {
+    const rec = P.images[id];
+    if (!rec) return false;
+    const key = id + '|' + rec.name;
+    if (!f1Cache.has(key)) {
+      const r = parseName(rec.name);
+      f1Cache.set(key, !!(r.ok && r.anim && !isStillAnim(r.anim) && (r.animNum === 1 || r.animNum === null)));
+    }
+    return f1Cache.get(key);
+  }
+  const noBaseOf = (v, sid, dir) => !!(v.noBase && v.noBase[sid] && v.noBase[sid][dir]);
+  function setNoBase(v, sid, dir, on) {
+    v.noBase = v.noBase || {};
+    v.noBase[sid] = v.noBase[sid] || {};
+    if (on) v.noBase[sid][dir] = true; else delete v.noBase[sid][dir];
+  }
+  /** 칸(dir)의 프레임 앞에 붙일 기본 이미지 → { id, flip } | null */
+  function baseFirst(part, sid, dir, arr) {
+    if (isStill(sid) || !P.settings.baseFirst) return null;
+    if (noBaseOf(activeV(part), sid, dir)) return null;
+    const b = baseOf(part, dir);
+    if (!b) return null;
+    if (arr.length) {
+      // 이미 1번을 직접 넣었거나(같은 그림), 1번 프레임 파일이 있으면 붙이지 않음
+      const h = hashOfId(b.id);
+      if (arr[0] === b.id || (h && hashOfId(arr[0]) === h)) return null;
+      if (arr.some(claimsFirst)) return null;
+    }
+    return b;
+  }
+  const withBase = (b, ids, flipAll, via) => ({ ids: [b.id, ...ids], flip: flipAll, fl: [b.flip !== flipAll, ...ids.map(() => flipAll)], via, vb: true });
+
   function partFrames(part, sid, dir, depth = 0) {
     const f = vf(part)[sid] || {};
-    if (f[dir] && f[dir].length) return { ids: f[dir], flip: false, via: null };
+    if (f[dir] && f[dir].length) {
+      const b = baseFirst(part, sid, dir, f[dir]);
+      return b ? withBase(b, f[dir], false, null) : { ids: f[dir], flip: false, via: null };
+    }
     if (P.settings.mirror && (dir === 'left' || dir === 'right')) {
       const o = dir === 'left' ? 'right' : 'left';
-      if (f[o] && f[o].length) return { ids: f[o], flip: true, via: 'mirror' };
+      if (f[o] && f[o].length) {
+        const b = baseFirst(part, sid, o, f[o]);
+        return b ? withBase(b, f[o], true, 'mirror') : { ids: f[o], flip: true, via: 'mirror' };
+      }
     }
     // 직접 그린 프레임이 없으면 → 움직임 템플릿으로 기본(정지) 이미지에서 자동 생성
     const m = motionOf(sid);
@@ -163,6 +204,9 @@
       const r = partFrames(part, 'idle', dir, 1);
       if (r.ids.length) return { ...r, via: r.via === 'mirror' ? 'idle+mirror' : 'idle' };
     }
+    // 아무 프레임도 없으면 기본(정지) 이미지 한 장
+    const b0 = baseFirst(part, sid, dir, []);
+    if (b0) return { ids: [b0.id], flip: b0.flip, fl: [b0.flip], via: 'base', vb: true };
     return { ids: [], flip: false, via: null };
   }
   // 숨김 규칙: 어떤 파츠의 모양(variant)이 hides에 다른 파츠(·모양)를 적어 두면, 그 모양이 쓰일 때 대상 파츠를 최종본에서 뺌
@@ -805,6 +849,22 @@
         if (it.part && it.dir && isNum(it.variant) && !isStillAnim(it.anim)) used[slotKey(it.part, it.dir, it.variant, it.anim)] = used[slotKey(it.part, it.dir, it.variant, it.anim)] || 0;
       }
     }
+    // 기본(정지) 이미지가 1번에 들어가는 칸은 2번부터
+    const baseHolds = it => {
+      if (!P.settings.baseFirst) return false;
+      const part = P.parts.find(p => nfc(p.name).toLowerCase() === nfc(it.part).toLowerCase());
+      const v = part && variantOf(part, parseInt(it.variant, 10));
+      const st = findStateByName(it.anim);
+      return !!(v && st && !noBaseOf(v, st.id, it.dir) && baseOf(part, it.dir, v));
+    };
+    for (const r of renameRows) {
+      if (r.skip) continue;
+      const it = rowItem(r);
+      if (!isStillAnim(it.anim) && it.part && DIR_TO_KO[it.dir] && isNum(it.variant)) {
+        const k = slotKey(it.part, it.dir, parseInt(it.variant, 10), it.anim);
+        if (!used[k] && baseHolds(it)) used[k] = 1;
+      }
+    }
     for (const r of renameRows) {
       if (r.skip) continue;
       const it = rowItem(r);
@@ -1253,20 +1313,29 @@
     const m = motionOf(st.id);
     if (m && !arr.length && baseOf(p, d)) return renderMotionSector(p, st, d, m);
     let fb = '';
-    if (!arr.length) {
-      const r = partFrames(p, st.id, d);
-      if (r.ids.length) fb = st.still ? '↔ 반대쪽 반전 사용 중' : r.via === 'mirror' ? '↔ 반대쪽 반전 사용 중' : r.via === 'idle' ? '아이들 이미지 사용 중' : '아이들(반전) 사용 중';
-    }
+    const r = partFrames(p, st.id, d);
+    if (!arr.length && r.ids.length && r.via !== 'base') fb = st.still ? '↔ 반대쪽 반전 사용 중' : r.via === 'mirror' ? '↔ 반대쪽 반전 사용 중' : r.via === 'idle' ? '아이들 이미지 사용 중' : '아이들(반전) 사용 중';
+    // 1번 = 기본(정지) 이미지 (자동 연결)
+    const bAny = !st.still && P.settings.baseFirst && baseOf(p, d);
+    const off = noBaseOf(activeV(p), st.id, d);
+    const b = bAny && !off ? baseFirst(p, st.id, d, arr) : null;
+    const claimed = bAny && !off && !b && arr.length;
+    const k0 = b ? 1 : 0;
+    const bThumb = b ? `<div class="thumb bfirst" title="기본(정지) 이미지가 자동으로 1번에 들어가요 (기본을 바꾸면 같이 바뀌어요)">
+        <img src="${P.images[b.id] ? P.images[b.id].data : ''}" alt="1번 프레임 (기본)"${b.flip ? ' style="transform:scaleX(-1)"' : ''}><span class="no">1</span><span class="btag">기본</span>
+        <button class="del" data-act="bdel" aria-label="1번 기본 이미지 빼기">${ICON.x}</button></div>` : '';
     return `<div class="sector" data-dir="${d}">
-      <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${arr.length}프레임</span>
+      <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${arr.length + k0}프레임</span>
         ${fb ? `<span class="fallback">${fb}</span>` : ''}
+        ${bAny && off ? '<button class="sm" data-act="bin" title="기본(정지) 이미지를 다시 1번에 넣기">+ 기본을 1번에</button>' : ''}
+        ${claimed ? '<span class="fallback" title="파일명 애니넘버 1(또는 같은 그림)이 있어서 기본 이미지 대신 그걸 1번으로 써요">1번 파일 사용 중</span>' : ''}
         <button class="sm" data-act="add">+ 이미지</button>
         <button class="sm danger" data-act="clear" ${arr.length ? '' : 'disabled'}>비우기</button>
       </div>
       <div class="frames" data-sid="${st.id}" data-dir="${d}">
-        ${arr.map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')}">
-            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1}번 프레임"><span class="no">${i + 1}</span>
-            <button class="del" data-act="del" aria-label="${i + 1}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
+        ${bThumb}${arr.map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')}">
+            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1 + k0}번 프레임"><span class="no">${i + 1 + k0}</span>
+            <button class="del" data-act="del" aria-label="${i + 1 + k0}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
         <button class="add-tile" data-act="add" aria-label="${DIR_LABEL[d]} 칸에 이미지 추가">${arr.length ? '+<br>추가' : '+<br>이미지<br>놓기'}</button>
       </div></div>`;
   }
@@ -1354,6 +1423,8 @@
     const dir = sec.dataset.dir;
     const act = btn.dataset.act;
     if (act === 'add') { fileTarget = { dir }; fileImages.click(); }
+    if (act === 'bdel') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, true); }); toast(`${DIR_LABEL[dir]} 칸의 1번 기본 이미지를 뺐어요 ('+ 기본을 1번에'로 다시 넣기)`); return; }
+    if (act === 'bin') { mutate(() => { setNoBase(activeV(p), ui.stateId, dir, false); }); return; }
     if (act === 'clear') mutate(() => { sector(p, ui.stateId, dir).length = 0; });
     if (act === 'del') {
       const i = +btn.closest('.thumb').dataset.i;
@@ -1416,8 +1487,9 @@
   const isCopyDrag = e => e.ctrlKey || e.metaKey || e.altKey;
   function clearIns() { editor.querySelectorAll('.ins-before,.ins-after,.over:not(.mslot),.mslot.dragover').forEach(el => el.classList.remove('ins-before', 'ins-after', 'over', 'dragover')); }
   function insertIndex(framesEl, e) {
-    const thumbs = [...framesEl.querySelectorAll('.thumb')];
+    const thumbs = [...framesEl.querySelectorAll('.thumb:not(.bfirst)')];
     const th = e.target.closest('.thumb');
+    if (th && th.classList.contains('bfirst')) return { idx: 0, el: thumbs[0] || null, after: false };
     if (th) {
       const r = th.getBoundingClientRect();
       const after = e.clientX > r.left + r.width / 2;
@@ -1539,6 +1611,7 @@
     $('#canvasH').value = P.canvas.h;
     $('#optMirror').checked = S.mirror;
     $('#optIdleFallback').checked = S.idleFallback;
+    $('#optBaseFirst').checked = S.baseFirst;
     $('#optGrid').checked = S.grid;
     $('#bgMode').value = S.bg;
     $('#bgColor').value = S.bgColor;
@@ -1554,6 +1627,7 @@
   const setting = (k, v, editorToo = false) => mutate(() => { P.settings[k] = v; }, { editor: editorToo });
   $('#optMirror').addEventListener('change', e => setting('mirror', e.target.checked, true));
   $('#optIdleFallback').addEventListener('change', e => setting('idleFallback', e.target.checked, true));
+  $('#optBaseFirst').addEventListener('change', e => setting('baseFirst', e.target.checked, true));
   $('#optGrid').addEventListener('change', e => setting('grid', e.target.checked));
   $('#bgMode').addEventListener('change', e => setting('bg', e.target.value));
   $('#bgColor').addEventListener('change', e => setting('bgColor', e.target.value));
