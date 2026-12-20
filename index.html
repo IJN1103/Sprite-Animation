@@ -81,7 +81,7 @@
         </div>
         <div class="checks">
           <label><input type="checkbox" id="optMirror"> 왼쪽/오른쪽이 비면 반대쪽을 반전해서 사용</label>
-          <label><input type="checkbox" id="optIdleFallback"> 다른 상태가 비면 아이들 이미지 사용</label>
+          <label><input type="checkbox" id="optIdleFallback"> 애니메이션이 통째로 비면 아이들 이미지 사용</label>
           <label title="모든 애니메이션의 1번 프레임에 그 파츠의 기본(정지) 이미지를 자동으로 넣어요"><input type="checkbox" id="optBaseFirst"> 애니 1번 프레임 = 기본(정지) 이미지</label>
         </div>
         <div class="field-row">
@@ -112,7 +112,14 @@
             <button id="btnPlay" class="icon-btn primary" title="재생 / 일시정지" aria-label="재생 / 일시정지"></button>
             <button id="btnNext" class="icon-btn" title="다음 프레임" aria-label="다음 프레임"></button>
           </div>
-          <label class="anim-only">속도 <input type="number" id="stateFps" min="0.5" max="60" step="0.5"> FPS</label>
+          <div class="speed anim-only" id="speedBox" role="group" aria-label="이 애니메이션 속도">
+            <span class="speed-lbl">속도</span>
+            <button type="button" id="fpsDown" class="sm" title="느리게">🐢 느리게</button>
+            <input type="range" id="fpsRange" min="0" max="16" step="1" aria-label="속도 슬라이더">
+            <button type="button" id="fpsUp" class="sm" title="빠르게">빠르게 🐇</button>
+            <label><input type="number" id="stateFps" min="0.5" max="60" step="0.5" aria-label="초당 프레임"> FPS</label>
+            <small id="fpsMs" class="speed-ms"></small>
+          </div>
           <label>확대
             <select id="zoomSel"><option value="0">자동</option></select>
           </label>
@@ -276,7 +283,9 @@
           <li>양식에 맞지 않는 파일은 넣지 않고, 어떤 파일이 왜 틀렸는지와 함께 이름을 바꿀 수 있는 창이 떠요.</li>
           <li>같은 이름의 파일을 다시 올리면 기존 프레임을 새 파일로 교체해요 (수정본 반영할 때 편리).</li>
           <li>파츠마다 프레임 수가 달라도 돼요. 예: 옷 4장 + 눈 2장 → 각자 반복하며 합쳐져요.</li>
-          <li>오른쪽이 비면 왼쪽을 반전, 걷기가 비면 아이들 이미지를 대신 써요 (캔버스 설정에서 끌 수 있어요).</li>
+          <li>오른쪽이 비면 왼쪽을 반전해서 써요. 걷기처럼 애니메이션이 <b>통째로</b> 비어 있으면 아이들을 대신 보여 줘요.
+            일부 파츠만 프레임이 없으면 그 파츠는 아이들이 아니라 <b>기본(정지) 이미지</b>로 나와서, 두 애니메이션이 섞여 재생되지 않아요 (캔버스 설정에서 끌 수 있어요).</li>
+          <li><b>애니메이션별 속도</b> — 애니메이션 탭에서 애니를 고르고 속도 줄의 🐢 느리게 / 빠르게 🐇 버튼·슬라이더·숫자(FPS)로 조절해요. 0.5~60 FPS, 애니마다 따로 저장돼요.</li>
           <li>상태 탭의 <b>+</b>로 공격·점프 등 상태를 추가하고 단축키를 지정하면 조작 테스트에서 눌러볼 수 있어요.</li>
           <li>작업은 브라우저에 자동 저장돼요. <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>로 되돌리기.</li>
         </ul>

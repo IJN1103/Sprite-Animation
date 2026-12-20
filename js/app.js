@@ -239,6 +239,12 @@
     });
     return { ...r, offs };
   }
+  /** 이 애니메이션·방향에 직접 넣은 프레임이 어느 파츠에도 없고 템플릿도 꺼져 있으면 true */
+  function stateEmpty(sid, dir) {
+    if (motionOf(sid)) return false;
+    const o = dir === 'left' ? 'right' : dir === 'right' ? 'left' : null;
+    return !P.parts.some(p => p.variants.some(v => { const f = v.frames && v.frames[sid]; return f && ((f[dir] && f[dir].length) || (P.settings.mirror && o && f[o] && f[o].length)); }));
+  }
   function rawFrames(part, sid, dir, depth = 0) {
     const f = vf(part)[sid] || {};
     if (f[dir] && f[dir].length) {
@@ -267,7 +273,8 @@
       }
       return { ids, flip: b.flip, fl, offs, ov, via: 'motion' };
     }
-    if (depth === 0 && sid !== 'idle' && !isStill(sid) && P.settings.idleFallback) {
+    // 아이들 대체는 그 애니메이션(방향)이 통째로 비었을 때만 → 한 화면에 두 애니가 섞여 재생되지 않게
+    if (depth === 0 && sid !== 'idle' && !isStill(sid) && P.settings.idleFallback && stateEmpty(sid, dir)) {
       const r = partFrames(part, 'idle', dir, 1);
       if (r.ids.length) return { ...r, via: r.via === 'mirror' ? 'idle+mirror' : 'idle' };
     }
@@ -1302,8 +1309,8 @@
       (anim ? '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>' : '');
     const st = getState(ui.stateId);
     renderMotion(st);
-    $('#stateFps').value = st.fps;
-    $('#stateFps').disabled = !!st.still;
+    syncFps(st);
+    $('#speedBox').hidden = !!st.still;
     if (st.still) {
       stateSettings.innerHTML = '<p class="still-note">애니메이션 이름·넘버가 없는 파일(<code>파츠이름_방향_파츠넘버</code>)이 모인 <b>정지 최종본</b>이에요. 파츠 편집에서 이 이미지를 <b>Ctrl+드래그</b>하면 애니메이션 칸에 복사돼요.</p>';
     } else if (st.builtin) {
@@ -1493,10 +1500,41 @@
   }, true);
   stateSettings.addEventListener('focusout', e => { if (e.target.id === 'stKey' && capturing) { capturing = false; renderStates(); } });
 
-  $('#stateFps').addEventListener('change', e => {
-    const v = clamp(parseFloat(e.target.value) || 1, 0.5, 60);
-    mutate(() => { getState(ui.stateId).fps = v; }, { editor: false });
+  // ── 애니메이션별 속도 ───────────────────────────────────
+  const FPS_STEPS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 40, 60];
+  const fpsIdx = v => { let k = 0; FPS_STEPS.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(FPS_STEPS[k] - v)) k = i; }); return k; };
+  function syncFps(st) {
+    $('#stateFps').value = st.fps;
+    $('#fpsRange').value = fpsIdx(st.fps);
+    $('#fpsMs').textContent = `한 프레임 ${Math.round(1000 / st.fps)}ms`;
+    $('#fpsDown').disabled = st.fps <= FPS_STEPS[0];
+    $('#fpsUp').disabled = st.fps >= FPS_STEPS[FPS_STEPS.length - 1];
+  }
+  // 재생 중 속도를 바꿔도 지금 프레임에서 이어지게
+  function applyFps(st, v) {
+    v = clamp(Math.round(v * 2) / 2 || 0.5, 0.5, 60);
+    if (ui.t && st.fps) ui.t = ui.t * st.fps / v;
+    st.fps = v;
+    return v;
+  }
+  function commitFps(v, from) {
+    const st = getState(ui.stateId);
+    if (from != null) st.fps = from; // 드래그 중 미리 바꾼 값을 되돌린 뒤 한 번에 기록(되돌리기 1번)
+    mutate(() => { applyFps(st, v); }, { editor: false });
+    syncFps(st);
+  }
+  $('#stateFps').addEventListener('change', e => commitFps(parseFloat(e.target.value) || 1));
+  let fpsDragFrom = null;
+  $('#fpsRange').addEventListener('input', e => {
+    const st = getState(ui.stateId);
+    if (fpsDragFrom == null) fpsDragFrom = st.fps;
+    applyFps(st, FPS_STEPS[+e.target.value]);
+    $('#stateFps').value = st.fps;
+    $('#fpsMs').textContent = `한 프레임 ${Math.round(1000 / st.fps)}ms`;
   });
+  $('#fpsRange').addEventListener('change', e => { const from = fpsDragFrom; fpsDragFrom = null; commitFps(FPS_STEPS[+e.target.value], from); });
+  $('#fpsDown').addEventListener('click', () => { const st = getState(ui.stateId); const lower = FPS_STEPS.filter(x => x < st.fps - 0.01); if (lower.length) commitFps(lower[lower.length - 1]); });
+  $('#fpsUp').addEventListener('click', () => { const st = getState(ui.stateId); const up = FPS_STEPS.find(x => x > st.fps + 0.01); if (up) commitFps(up); });
 
   // ── 렌더: 파츠 편집 ─────────────────────────────────────
   const editor = $('#editor');
@@ -2614,7 +2652,7 @@
       layer_rule: 'layer 1이 맨 앞(가장 나중에 그림). 숫자가 클수록 뒤.',
       rules: {
         mirror_missing_side: !!P.settings.mirror, idle_fallback: !!P.settings.idleFallback, base_as_frame_1: !!P.settings.baseFirst,
-        explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 빈 애니메이션은 아이들로 대체(설정에 따라), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
+        explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 통째로 빈 애니메이션(방향)은 아이들로 대체(설정에 따라, 일부 파츠만 비면 그 파츠는 기본 이미지), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
       },
       animations: animsOut, parts: partsOut,
       folders: P.folders.map(f => ({

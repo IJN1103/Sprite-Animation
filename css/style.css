@@ -464,3 +464,9 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .mt-table tr.mt-folder td input{background:var(--primary-50)}
 .mt-table tr.mt-in th{padding-left:1.3em;font-weight:normal}
 .ed-meta .muted{color:var(--muted);font-size:12px}
+.speed{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.speed[hidden]{display:none!important}
+.speed .speed-lbl{color:var(--muted)}
+.speed input[type=range]{width:120px;accent-color:var(--primary)}
+.speed input[type=number]{width:64px}
+.speed .speed-ms{color:var(--muted);font-size:12px;min-width:7.5em}
