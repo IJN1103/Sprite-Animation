@@ -304,14 +304,33 @@
     return n;
   }
   const comp = document.createElement('canvas');
+  // ── 방향별 레이어 순서 예외 ─────────────────────────────
+  // part.orderRules = [{ v: 모양번호(0 = 모든 모양), dirs: ['up', ...], pos: 'behind' | 'front', target: 파츠id, note: 메모 }]
+  const POS_KO = { behind: '뒤', front: '앞' };
+  const DIR_NM = { down: '정면', up: '후면', left: '좌측', right: '우측' };
+  const ruleOn = (p, r) => !r.v || r.v === p.active;
+  const liveRules = p => (p.orderRules || []).filter(r => getPart(r.target) && r.target !== p.id && r.dirs && r.dirs.length);
+  /** 그 방향의 실제 레이어 순서 (앞 → 뒤) */
+  function layerOrder(dir) {
+    const list = P.parts.slice();
+    for (const p of P.parts) for (const r of liveRules(p)) {
+      if (!ruleOn(p, r) || !r.dirs.includes(dir)) continue;
+      list.splice(list.indexOf(p), 1);
+      const t = list.indexOf(getPart(r.target));
+      list.splice(r.pos === 'front' ? t : t + 1, 0, p);
+    }
+    return list;
+  }
+  const ruleText = (p, r) => `${p.name}${r.v ? ` 모양 ${r.v}` : '(모든 모양)'}은(는) ${r.dirs.map(d => DIR_NM[d]).join('·')}일 때 ${getPart(r.target).name} ${POS_KO[r.pos]}에 위치`;
   function compose(sid, dir, idx, target = comp, only = null) {
     const { w, h } = P.canvas;
     if (target.width !== w || target.height !== h) { target.width = w; target.height = h; }
     const c = target.getContext('2d');
     c.clearRect(0, 0, w, h);
     c.imageSmoothingEnabled = false;
-    for (let i = P.parts.length - 1; i >= 0; i--) {
-      const p = P.parts[i];
+    const order = layerOrder(dir);
+    for (let i = order.length - 1; i >= 0; i--) {
+      const p = order[i];
       if (!shown(p) || (only && !only.has(p.id))) continue;
       const r = partFrames(p, sid, dir);
       const { ids } = r;
@@ -400,6 +419,7 @@
     renderParts();
     renderStates();
     syncSettingsUI();
+    try { renderDirNotes(); } catch (e) { /* 시작 전 */ }
     if (renderEditorToo) renderEditor();
     updateUndoButtons();
     updateEmpty();
@@ -1088,7 +1108,7 @@
     return `<li class="part-item${sel ? ' selected' : ''}${off ? ' hidden-part' : ''}${inFolder ? ' in-folder' : ''}" draggable="true" data-id="${p.id}" tabindex="0" aria-selected="${sel}">
         <span class="drag-handle" aria-hidden="true">⋮⋮</span>
         ${src ? `<img class="part-thumb" src="${src}" alt="">` : '<span class="part-thumb"></span>'}
-        <span class="part-name">${esc(p.name)}</span>${by ? `<small class="hid-by" title="'${esc(by.name)}' 모양 ${by.active} 때문에 최종본에서 빠져 있어요">숨김</small>` : ''}
+        <span class="part-name">${esc(p.name)}</span>${liveRules(p).some(r => ruleOn(p, r)) ? `<small class="or-badge" title="${esc(liveRules(p).filter(r => ruleOn(p, r)).map(r => ruleText(p, r)).join('\n'))}">↕ 순서 예외</small>` : ''}${by ? `<small class="hid-by" title="'${esc(by.name)}' 모양 ${by.active} 때문에 최종본에서 빠져 있어요">숨김</small>` : ''}
         ${p.variants.length > 1 ? `<button data-act="cyc" class="var-badge" title="모양 바꾸기 (${p.variants.map(v => v.num).join(', ')})" aria-label="모양 바꾸기, 지금 ${p.active}">#${p.active}</button>` : ''}
         <span class="part-count" title="전체 이미지 수">${totalFrames(p)}</span>
         <button data-act="vis" title="${p.visible ? '숨기기' : '보이기'}" aria-label="${p.visible ? '숨기기' : '보이기'}">${p.visible ? ICON.eye : ICON.eyeOff}</button>
@@ -1591,6 +1611,7 @@
       </div>
       ${variants}
       ${renderHideRules(p)}
+      ${renderOrderRules(p)}
       <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
         <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
         <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버</code><br>
@@ -1668,6 +1689,29 @@
         ${rules.map((h, i) => { const q = getPart(h.part); return `<span class="hr-chip">${esc(q.name)} ${h.v ? h.v : '(전체)'}<button data-act="hrdel" data-k="${(v.hides || []).indexOf(h)}" aria-label="${esc(q.name)} 숨김 규칙 삭제">×</button></span>`; }).join('') || '<em>없음</em>'}
         ${others.length ? `<select id="hrAdd" aria-label="숨길 파츠 추가"><option value="">+ 숨길 파츠</option>${opts}</select>` : ''}
       </div></div>`;
+  }
+  function renderOrderRules(p) {
+    const rules = liveRules(p);
+    const others = P.parts.filter(q => q !== p);
+    if (!others.length) return '';
+    const chips = rules.map(r => `<span class="hr-chip or-chip${ruleOn(p, r) ? '' : ' off'}" title="${esc(ruleText(p, r))}${r.note ? ' — ' + esc(r.note) : ''}${ruleOn(p, r) ? '' : ' (지금 쓰는 모양이 아니라 적용 안 됨)'}">
+        ${r.dirs.map(d => DIR_NM[d]).join('·')}: ${esc(getPart(r.target).name)} ${POS_KO[r.pos]} <small>${r.v ? '모양 ' + r.v : '모든 모양'}</small>${r.note ? ' 📝' : ''}
+        <button data-act="ordel" data-k="${p.orderRules.indexOf(r)}" aria-label="순서 예외 삭제">×</button></span>`).join('');
+    return `<details class="order-rules"${rules.length ? ' open' : ''}>
+      <summary><b>방향별 레이어 순서 예외</b> <small>(${rules.length}) 한 방향에서만 앞뒤가 바뀌는 경우 — 최종본에 반영되고 공유 패키지에 AI용 주석으로 남아요</small></summary>
+      <div class="hr-line">${chips || '<em>없음</em>'}</div>
+      <div class="or-add">
+        <select id="orV" aria-label="적용할 모양">
+          <option value="0">${esc(p.name)} 모든 모양</option>
+          ${p.variants.map(v => `<option value="${v.num}">${esc(p.name)} 모양 ${v.num}만</option>`).join('')}
+        </select>
+        <span class="or-dirs">${DIRS.map(d => `<label class="check"><input type="checkbox" name="orDir" value="${d}"${d === 'up' ? ' checked' : ''}> ${DIR_NM[d]}</label>`).join('')}</span>
+        <span>일 때</span>
+        <select id="orTarget" aria-label="기준 파츠">${others.map(q => `<option value="${q.id}">${esc(q.name)}</option>`).join('')}</select>
+        <select id="orPos" aria-label="위치"><option value="behind">뒤에</option><option value="front">앞에</option></select>
+        <input type="text" id="orNote" maxlength="80" placeholder="메모 (선택, AI에게 남길 설명)">
+        <button class="sm primary" data-act="oradd">+ 예외 추가</button>
+      </div></details>`;
   }
   // 애니메이션 편집 중에 보이는 '기본(정지)' 이미지 줄 — Ctrl+드래그로 아래 칸에 복사
   function renderBaseStrip(p) {
@@ -1886,6 +1930,21 @@
     // 썸네일 클릭 → 프레임 선택 (위치 조정)
     const pick = t.closest('.thumb[data-fi], .mslot');
     if (pick && !t.closest('button')) { const sec0 = pick.closest('.sector'); selectFrame(p, sec0.dataset.dir, +pick.dataset.fi); return; }
+    if (t.closest('[data-act=oradd]')) {
+      const dirs = [...editor.querySelectorAll('input[name=orDir]:checked')].map(x => x.value);
+      if (!dirs.length) { toast('방향을 하나 이상 골라 주세요'); return; }
+      const r = { v: +$('#orV').value, dirs, pos: $('#orPos').value, target: $('#orTarget').value, note: $('#orNote').value.trim() };
+      mutate(() => {
+        p.orderRules = (p.orderRules || []).filter(x => !(x.target === r.target && (x.v || 0) === r.v && x.dirs.join() === r.dirs.join()));
+        // '모든 모양'이면 같은 기준·방향의 개별 모양 규칙은 정리
+        if (!r.v) p.orderRules = p.orderRules.filter(x => !(x.target === r.target && x.dirs.some(d => dirs.includes(d))));
+        p.orderRules.push(r);
+      });
+      toast(ruleText(p, r));
+      return;
+    }
+    const od = t.closest('[data-act=ordel]');
+    if (od) { mutate(() => { p.orderRules.splice(+od.dataset.k, 1); }); return; }
     const hd = t.closest('[data-act=hrdel]');
     if (hd) { mutate(() => { activeV(p).hides.splice(+hd.dataset.k, 1); }); return; }
     const tab = t.closest('#edStates button');
@@ -2206,16 +2265,24 @@
   const dirGrid = $('#dirGrid');
   dirGrid.innerHTML = DIRS.map(d => `<div class="dir-cell" data-dir="${d}" title="클릭하면 조작 테스트의 방향이 바뀌어요">
       <div class="stage"><canvas></canvas></div>
-      <div class="dir-label"><b>${DIR_LABEL[d]}</b><span>–</span></div></div>`).join('');
+      <div class="dir-label"><b>${DIR_LABEL[d]}</b><span>–</span></div><div class="dir-note" hidden></div></div>`).join('');
   const cells = {};
   dirGrid.querySelectorAll('.dir-cell').forEach(el => {
-    cells[el.dataset.dir] = { el, canvas: $('canvas', el), label: $('.dir-label span', el), stage: $('.stage', el) };
+    cells[el.dataset.dir] = { el, canvas: $('canvas', el), label: $('.dir-label span', el), stage: $('.stage', el), note: $('.dir-note', el) };
   });
   dirGrid.addEventListener('click', e => {
     const c = e.target.closest('.dir-cell');
     if (c) { play.facing = c.dataset.dir; }
   });
 
+  // 최종본 칸 아래: 이 방향에만 적용되는 레이어 순서 예외 주석
+  function renderDirNotes() {
+    for (const d of DIRS) {
+      const lines = P.parts.flatMap(p => liveRules(p).filter(r => ruleOn(p, r) && r.dirs.includes(d)).map(r => `${esc(p.name)} → ${esc(getPart(r.target).name)} ${POS_KO[r.pos]}${r.note ? ` <i>(${esc(r.note)})</i>` : ''}`));
+      cells[d].note.hidden = !lines.length;
+      cells[d].note.innerHTML = lines.length ? '↕ ' + lines.join('<br>↕ ') : '';
+    }
+  }
   function cellZoom() {
     if (P.settings.zoom) return P.settings.zoom;
     const avail = cells.down.stage.clientWidth - 16;
@@ -2597,7 +2664,8 @@
       });
       p.active = keep;
       partsOut.push({ name: p.name, layer: layer + 1, layer_note: layer === 0 ? '맨 앞' : layer === P.parts.length - 1 ? '맨 뒤' : '', visible: p.visible, hidden_by_rule: hiddenBy(p) ? hiddenBy(p).name : null,
-        position: { x: p.x, y: p.y }, folder: p.folder && getFolder(p.folder) ? getFolder(p.folder).name : null, active_shape: p.active, shapes });
+        position: { x: p.x, y: p.y }, folder: p.folder && getFolder(p.folder) ? getFolder(p.folder).name : null, active_shape: p.active, shapes,
+        layer_order_exceptions: liveRules(p).map(r => ({ shapes: r.v ? r.v : 'all', directions: r.dirs, position: r.pos, relative_to: getPart(r.target).name, note: r.note || null, active_now: ruleOn(p, r), sentence: ruleText(p, r) })) });
     });
     // 3) 최종 합성 프레임 PNG + 미리보기 GIF + 시트
     const animsOut = [];
@@ -2649,7 +2717,8 @@
       character: P.name, canvas: { width: P.canvas.w, height: P.canvas.h },
       coordinates: '좌표는 캔버스 왼쪽 위가 (0,0), x는 오른쪽 +, y는 아래 +. 파츠 이미지는 (position + offset) 위치에 그려요.',
       directions: { down: DIR_KO.down, up: DIR_KO.up, left: DIR_KO.left, right: DIR_KO.right },
-      layer_rule: 'layer 1이 맨 앞(가장 나중에 그림). 숫자가 클수록 뒤.',
+      layer_rule: 'layer 1이 맨 앞(가장 나중에 그림). 숫자가 클수록 뒤. 단, parts[].layer_order_exceptions에 적힌 방향에서는 그 파츠가 relative_to 파츠의 앞/뒤로 옮겨져요 (layer_order_by_direction이 실제 순서).',
+      layer_order_by_direction: Object.fromEntries(DIRS.map(d => [d, layerOrder(d).map(p => p.name)])),
       rules: {
         mirror_missing_side: !!P.settings.mirror, idle_fallback: !!P.settings.idleFallback, base_as_frame_1: !!P.settings.baseFirst,
         explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 통째로 빈 애니메이션(방향)은 아이들로 대체(설정에 따라, 일부 파츠만 비면 그 파츠는 기본 이미지), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
@@ -2698,10 +2767,19 @@
         L.push('');
       }
     }
+    const exc = m.parts.flatMap(p => p.layer_order_exceptions.map(e => ({ p, e })));
+    if (exc.length) {
+      L.push('## ⚠️ 방향별 레이어 순서 예외 (주석)', '', '아래 방향에서는 기본 레이어 순서와 다르게 그려야 해요. 리소스를 새로 만들거나 넣을 때 이 순서를 지켜 주세요.', '');
+      for (const { p, e } of exc) L.push(`- **${e.sentence}**${e.note ? ` — ${e.note}` : ''}${e.active_now ? '' : ' (지금 쓰는 모양이 아니라 현재 최종본에는 적용 안 됨)'}`);
+      L.push('', '방향별 실제 레이어 순서 (앞 → 뒤):', '');
+      for (const d of DIRS) L.push(`- ${DIR_KO[d]}: ${m.layer_order_by_direction[d].join(' > ')}`);
+      L.push('');
+    }
     L.push('## 파츠 (위에서부터 앞 레이어)', '');
     for (const p of m.parts) {
       L.push(`### ${p.layer}. ${p.name}${p.layer_note ? ` (${p.layer_note})` : ''}`, `- 위치: x ${p.position.x}, y ${p.position.y}${p.folder ? ` · 폴더: ${p.folder}` : ''} · 보이기: ${p.visible ? '예' : '아니오'}${p.hidden_by_rule ? ` · 지금 '${p.hidden_by_rule}' 규칙 때문에 숨김` : ''}`,
         `- 모양(파츠넘버): ${p.shapes.map(s => s.shape).join(', ')} · 최종본에 쓰는 모양: ${p.active_shape}`);
+      for (const e of p.layer_order_exceptions) L.push(`- ↕ 순서 예외: ${e.sentence}${e.note ? ` — ${e.note}` : ''}`);
       for (const sh of p.shapes) {
         L.push('', `**모양 ${sh.shape}**${sh.in_use ? ' (사용 중)' : ''}${sh.hides_while_used.length ? ` — 이 모양일 때 숨기는 파츠: ${sh.hides_while_used.map(h => `${h.part} ${h.shape === 'all' ? '(전체)' : h.shape}`).join(', ')}` : ''}`, '');
         L.push('| 애니메이션 | 방향 | 프레임 순서 (이미지 · 반전 · 이동 · 출처) |', '|---|---|---|');

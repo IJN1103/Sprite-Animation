@@ -470,3 +470,14 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .speed input[type=range]{width:120px;accent-color:var(--primary)}
 .speed input[type=number]{width:64px}
 .speed .speed-ms{color:var(--muted);font-size:12px;min-width:7.5em}
+.order-rules{margin:8px 0;border:1px solid var(--border);border-radius:8px;padding:6px 10px;background:#fff}
+.order-rules summary{cursor:pointer}
+.order-rules summary small{color:var(--muted);font-weight:normal}
+.or-add{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.or-add #orNote{flex:1;min-width:160px}
+.or-dirs{display:inline-flex;gap:6px}
+.or-chip.off{opacity:.5}
+.or-chip small{color:var(--muted)}
+.or-badge{font-size:10px;color:var(--primary-600);background:var(--primary-50);border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
+.dir-note{padding:4px 10px;font-size:11px;color:var(--primary-600);background:var(--primary-50);border-top:1px solid var(--border);line-height:1.4}
+.dir-note i{color:var(--muted)}
