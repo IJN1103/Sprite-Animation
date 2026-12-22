@@ -3159,9 +3159,11 @@
     PX.vers = [{ alt: null, img: toData(im), undo: [], redo: [], dirty: false }];
     for (const a of altsOf(activeV(p), sid, dir, fi)) {
       const ai = getImg(a.img) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = (P.images[a.img] || {}).data || ''; });
-      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0 }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
+      if (!a.g) a.g = 'g_' + uid(); // 예전 버전엔 묶음 id가 없음
+      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0, g: a.g, anims: altAnimsWith(p, a.g, sid) }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
     }
     PX.altsChanged = false;
+    PX.oldGroups = PX.vers.slice(1).map(x => x.alt.g);
     pxUseVer(0, true);
     // 다른 레이어 합성 (같은 애니·방향·프레임)
     // 다른 레이어 합성 (같은 애니·방향·프레임): 이 파츠보다 뒤 / 앞을 따로 → '그대로' 보기에서 실제 겹침 순서대로
@@ -3183,6 +3185,30 @@
     pxSyncTools();
   }
   const isBaseLinked = c => { const b = baseOf(c.p, c.dir); return !!(b && b.id === c.id); };
+  /** 묶음 g인 버전이 들어 있는 다른 애니 목록 */
+  function altAnimsWith(p, g, exceptSid) {
+    const out = new Set(), al = activeV(p).alts || {};
+    for (const s2 in al) if (s2 !== exceptSid) for (const d in al[s2]) for (const i in al[s2][d]) if (al[s2][d][i].some(a => a.g === g)) out.add(s2);
+    return out;
+  }
+  /** 애니 sid에서 그림 srcId와 같은 그림(같은 파일 또는 픽셀이 같은 복사본)을 쓰는 칸들 */
+  function sameImageCells(p, sid, srcId, dir) {
+    const h = hashOfId(srcId), out = [];
+    for (const d of [dir]) { // 버전은 방향마다 따로 그리니까 같은 방향만
+      const r = partFrames(p, sid, d);
+      if (!r.ids.length || (r.via && (r.via.startsWith('idle') || r.via === 'mirror'))) continue;
+      r.ids.forEach((id, k) => { if ((r.fl ? r.fl[k] : r.flip)) return; if (id === srcId || (h && hashOfId(id) === h)) out.push({ d, k }); });
+    }
+    return out;
+  }
+  function removeAltGroup(v, sid, g, keep) {
+    const al = v.alts && v.alts[sid];
+    if (!al) return;
+    for (const d in al) for (const i in al[d]) {
+      if (keep && keep.d === d && keep.k === +i) continue;
+      al[d][i] = al[d][i].filter(a => a.g !== g); if (!al[d][i].length) delete al[d][i];
+    }
+  }
   function pxUseVer(i, quiet) {
     if (PX.vers[PX.cur] && !quiet) PX.vers[PX.cur].img = PX.img;
     PX.cur = i;
@@ -3202,7 +3228,11 @@
       cond = `<div class="pix-cond"><b>${PX.cur + 1}버전 조건</b> — 이 파츠와 함께 쓰일 때:
         <select id="pxAltPart" aria-label="함께 쓰는 파츠">${others.map(o => `<option value="${o.id}"${o.id === ver.alt.part ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="pxAltV" aria-label="모양">${[`<option value="0">모든 모양</option>`, ...(q ? q.variants : []).map(x => `<option value="${x.num}"${x.num === ver.alt.v ? ' selected' : ''}>모양 ${x.num}</option>`)].join('')}</select>
-        <button type="button" class="sm danger" id="pxAltDel">이 버전 삭제</button></div>`;
+        <button type="button" class="sm danger" id="pxAltDel">이 버전 삭제</button>
+        <div class="pix-anims"><span>함께 적용할 애니:</span>
+          <label class="check"><input type="checkbox" checked disabled> ${esc(c.st.name)} <small>(지금)</small></label>
+          ${P.states.filter(x => x.id !== c.sid).map(x => `<label class="check" title="'${esc(x.name)}'에서 이 칸과 같은 그림을 쓰는 칸에도 이 버전을 걸어요"><input type="checkbox" name="pxAltAnim" value="${x.id}"${ver.alt.anims.has(x.id) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
+        </div></div>`;
     }
     $('#pxVers').innerHTML = `<div class="pix-tabs">${tabs}
       ${others.length ? '<button type="button" class="sm" id="pxAltAdd" title="지금 그림을 복사해서, 특정 파츠와 함께 쓰일 때만 쓰는 버전을 만들어요">+ 버전 추가</button>' : ''}</div>${cond}`;
@@ -3214,7 +3244,7 @@
       const c = PX.cell, q = P.parts.find(o => o !== c.p);
       PX.vers[PX.cur].img = PX.img;
       const src = PX.vers[PX.cur].img;
-      PX.vers.push({ alt: { part: q.id, v: 0 }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
+      PX.vers.push({ alt: { part: q.id, v: 0, g: 'g_' + uid(), anims: new Set() }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
       PX.altsChanged = true; PX.dirty = true;
       pxUseVer(PX.vers.length - 1);
       toast('지금 그림을 복사해 새 버전을 만들었어요. 위에서 함께 쓰는 파츠를 고르고 그려 주세요', 4500);
@@ -3229,8 +3259,9 @@
   $('#pxVers').addEventListener('change', e => {
     const ver = PX.vers[PX.cur];
     if (!ver.alt) return;
-    if (e.target.id === 'pxAltPart') { ver.alt = { part: e.target.value, v: 0 }; }
+    if (e.target.id === 'pxAltPart') { ver.alt.part = e.target.value; ver.alt.v = 0; }
     if (e.target.id === 'pxAltV') { ver.alt.v = +e.target.value; }
+    if (e.target.name === 'pxAltAnim') { if (e.target.checked) ver.alt.anims.add(e.target.value); else ver.alt.anims.delete(e.target.value); }
     PX.altsChanged = true; PX.dirty = true;
     pxVersUI();
   });
@@ -3506,11 +3537,29 @@
       if (PX.vers[0].dirty) rec = await pxMakeRec(0);
       for (let i = 1; i < PX.vers.length; i++) altRecs.push(PX.vers[i].dirty || !PX.vers[i].src ? await pxMakeRec(i) : null);
     } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
-    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0 }));
+    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, g: x.alt.g }));
+    const groups = PX.vers.slice(1).map(x => x.alt);
+    const report = [];
     const altDirty = PX.altsChanged || altRecs.some(Boolean);
     mutate(() => {
       registerImages(altRecs.filter(Boolean));
       if (altDirty) setAlts(v, sid, dir, fi, altList);
+      // 다른 애니: 같은 그림을 쓰는 칸에 같은 버전을 걸고, 체크를 뺀 애니·지운 버전은 정리
+      // (지금 애니도 같은 그림을 쓰는 다른 칸이 있으면 함께)
+      const keepG = new Set(groups.map(a => a.g)), here = { d: dir, k: fi };
+      for (const gOld of PX.oldGroups || []) if (!keepG.has(gOld)) for (const s2 of P.states) removeAltGroup(v, s2.id, gOld, s2.id === sid ? here : null);
+      for (const s2 of P.states) {
+        const cur = s2.id === sid;
+        const cells = cur || groups.some(a => a.anims.has(s2.id)) ? sameImageCells(p, s2.id, c.id, dir).filter(x => !(cur && x.d === dir && x.k === fi)) : [];
+        for (const a of groups) {
+          removeAltGroup(v, s2.id, a.g, cur ? here : null);
+          if (!cur && !a.anims.has(s2.id)) continue;
+          const entry = altList.find(x => x.g === a.g);
+          for (const { d, k } of cells) setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k), { ...entry }]);
+          if (!cur) report.push(`${s2.name} ${cells.length}칸`);
+          else if (cells.length) report.push(`${s2.name}의 같은 그림 ${cells.length}칸`);
+        }
+      }
       if (!rec) return;
       registerImages([rec]);
       if (c.r.via === 'motion') { setOver(v, sid, dir, fi, rec.id); return; }
@@ -3525,7 +3574,10 @@
     PX.dirty = false;
     pxClose(true);
     const nAlt = altList.length;
-    toast(`${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'}에 적용했어요${nAlt ? ` · 버전 ${nAlt + 1}개 (${altList.map(a => '+' + altLabel(a)).join(', ')})` : ''} (${c.st.still ? '기본(정지)' : `'${c.st.name}'에서만`} · Ctrl+Z로 되돌리기)`, 5000);
+    const rep2 = [...new Set(report)];
+    const none = rep2.filter(x => / 0칸$/.test(x));
+    toast(`${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'}에 적용했어요${nAlt ? ` · 버전 ${nAlt + 1}개 (${altList.map(a => '+' + altLabel(a)).join(', ')})` : ''}` +
+      (rep2.length ? ` · 함께 적용: ${rep2.join(', ')}` : '') + (none.length ? ` — ${none.map(x => x.replace(/ 0칸$/, '')).join(', ')}에는 같은 그림을 쓰는 칸이 없어요` : '') + ' (Ctrl+Z로 되돌리기)', 6000);
   }
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
