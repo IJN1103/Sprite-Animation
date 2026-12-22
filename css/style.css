@@ -481,3 +481,13 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .or-badge{font-size:10px;color:var(--primary-600);background:var(--primary-50);border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
 .dir-note{padding:4px 10px;font-size:11px;color:var(--primary-600);background:var(--primary-50);border-top:1px solid var(--border);line-height:1.4}
 .dir-note i{color:var(--muted)}
+.ctx-menu{position:fixed;z-index:100;min-width:180px;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(20,40,90,.18);padding:4px;display:flex;flex-direction:column}
+.ctx-menu[hidden]{display:none}
+.ctx-menu .ctx-title{font-size:12px;color:var(--muted);padding:6px 10px 4px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-menu button{border:none;background:none;text-align:left;padding:8px 10px;border-radius:6px;font-size:13px;cursor:pointer;color:inherit}
+.ctx-menu button:hover,.ctx-menu button:focus{background:var(--primary-50);outline:none}
+.ctx-menu button.danger{color:#d23a3a}
+.ctx-menu button.danger:hover,.ctx-menu button.danger:focus{background:#fdecec}
+.ctx-menu small{color:var(--muted)}
+.part-item.flash{animation:flashPart 1.2s ease}
+@keyframes flashPart{0%,40%{box-shadow:0 0 0 3px rgba(47,111,237,.45)}100%{box-shadow:none}}

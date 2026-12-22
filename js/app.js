@@ -709,12 +709,16 @@
         arr.splice(0, arr.length, ...named, ...other);
       }
       if (!getPart(ui.partId) || !partsTouched.has(ui.partId)) ui.partId = [...partsTouched][0];
+      ui.folderId = null;
       // 가장 많이 올린 애니메이션 상태를 보여 주기
       const top = Object.entries(stateCount).sort((a, b) => b[1] - a[1])[0];
       if (top) { ui.stateId = top[0]; ui.t = 0; }
     });
     let msg = `${items.length}장을 파츠 ${partsTouched.size}개에 넣었어요`;
     if (created.length) msg += ` · 새 파츠: ${created.join(', ')}`;
+    const existing = [...partsTouched].map(getPart).filter(q => q && !created.includes(q.name)).map(q => q.name + (folderOfPart(q) ? `(📁${folderOfPart(q).name})` : ''));
+    if (existing.length) msg += ` · 기존 파츠에 추가: ${existing.join(', ')}`;
+    revealPart(ui.partId);
     if (newVariants.length) msg += ` · 새 모양: ${newVariants.join(', ')}`;
     if (newStates.length) msg += ` · 새 애니메이션: ${newStates.join(', ')}`;
     if (stateCount.base) msg += ` · 기본(정지) ${stateCount.base}장`;
@@ -806,7 +810,12 @@
       } else bad.push({ rec, reason: r.reason, guess: guessName(rec.name) });
     }
     if (swaps.length) {
+      const hit = new Set();
+      for (const x of swaps) for (const q of P.parts) forEachId(q, id => { if (id === x.rec.id) hit.add(q); });
+      const where = [...hit].map(q => q.name + (folderOfPart(q) ? `(📁${folderOfPart(q).name})` : ''));
+      if (hit.size && !good.length) { ui.partId = [...hit][0].id; ui.folderId = null; renderParts(); renderEditor(); revealPart(ui.partId); }
       const msg = `같은 이름 ${swaps.length}장을 새 파일로 덮어썼어요` + (swaps.length <= 3 ? `: ${swaps.map(x => x.rec.orig).join(', ')}` : '') +
+        (where.length ? ` → 레이어: ${where.join(', ')}` : '') +
         (olderSame ? ` · 한 번에 올린 같은 이름 중 예전 파일 ${olderSame}장은 건너뜀` : '');
       if (!good.length && !bad.length) { toast(msg + (dupes.length ? ` · 그대로인 ${dupes.length}장은 무시` : ''), 5000); return; }
       setTimeout(() => toast(msg, 4000), 5200);
@@ -1072,8 +1081,20 @@
       const p = createPart(name || '파츠 ' + (P.parts.length + 1));
       ui.partId = p.id; ui.folderId = null;
     });
+    revealPart(ui.partId);
     const inp = $('#edName');
     if (inp && !name) { inp.focus(); inp.select(); }
+  }
+  /** 레이어 목록에서 그 파츠가 보이게: 접힌 폴더는 펼치고, 목록을 그 자리로 스크롤 */
+  function revealPart(id) {
+    const p = getPart(id);
+    if (!p) return;
+    const f = folderOfPart(p);
+    if (f && f.open === false) { f.open = true; renderParts(); }
+    const li = partList.querySelector(`.part-item[data-id="${id}"]`);
+    if (!li) return;
+    li.scrollIntoView({ block: 'nearest' });
+    li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
   }
 
   // ── 토스트 ──────────────────────────────────────────────
@@ -1188,6 +1209,73 @@
   }
   function selectPart(id) { ui.partId = id; ui.folderId = null; ui.sel = null; renderParts(); renderEditor(); }
   function selectFolder(id) { ui.folderId = id; ui.sel = null; renderParts(); renderEditor(); }
+  function deletePart(p, ask = true) {
+    if (ask && totalFrames(p) && !confirm(`'${p.name}' 파츠를 삭제할까요?`)) return;
+    mutate(() => {
+      const i = P.parts.indexOf(p);
+      P.parts.splice(i, 1);
+      if (ui.partId === p.id) ui.partId = P.parts[Math.min(i, P.parts.length - 1)] ? P.parts[Math.min(i, P.parts.length - 1)].id : null;
+    });
+    toast(`'${p.name}' 레이어를 삭제했어요 (Ctrl+Z로 되돌리기)`);
+  }
+  function deleteFolder(F, withParts) {
+    const mem = P.parts.filter(p => p.folder === F.id);
+    if (!confirm(withParts ? `'${F.name}' 폴더와 안의 레이어 ${mem.length}개를 모두 지울까요?` : `'${F.name}' 폴더를 지울까요? 안의 레이어는 그대로 남아요.`)) return;
+    mutate(() => {
+      if (withParts) P.parts = P.parts.filter(p => p.folder !== F.id);
+      else P.parts.forEach(p => { if (p.folder === F.id) p.folder = null; });
+      P.folders = P.folders.filter(x => x !== F);
+      if (ui.folderId === F.id) ui.folderId = null;
+      if (!getPart(ui.partId)) ui.partId = P.parts[0] ? P.parts[0].id : null;
+    });
+    toast(withParts ? `'${F.name}' 폴더와 레이어 ${mem.length}개를 지웠어요 (Ctrl+Z로 되돌리기)` : '폴더를 지웠어요 (Ctrl+Z로 되돌리기)');
+  }
+  // 레이어 우클릭 메뉴
+  const ctxMenu = document.createElement('div');
+  ctxMenu.className = 'ctx-menu'; ctxMenu.hidden = true; ctxMenu.setAttribute('role', 'menu');
+  document.body.appendChild(ctxMenu);
+  let ctxTarget = null;
+  const closeCtx = () => { ctxMenu.hidden = true; ctxTarget = null; };
+  function openCtx(x, y, html, target) {
+    ctxTarget = target;
+    ctxMenu.innerHTML = html;
+    ctxMenu.hidden = false;
+    const r = ctxMenu.getBoundingClientRect();
+    ctxMenu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+    ctxMenu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+    ctxMenu.querySelector('button').focus();
+  }
+  partList.addEventListener('contextmenu', e => {
+    const pli = e.target.closest('.part-item'), fli = e.target.closest('.folder-item');
+    if (!pli && !fli) return;
+    e.preventDefault();
+    if (pli) {
+      const p = getPart(pli.dataset.id);
+      if (ui.partId !== p.id || ui.folderId) selectPart(p.id);
+      openCtx(e.clientX, e.clientY, `<div class="ctx-title">${esc(p.name)}</div>
+        <button role="menuitem" class="danger" data-ctx="delPart">🗑 레이어 삭제</button>`, { part: p.id });
+    } else {
+      const f = getFolder(fli.dataset.fid);
+      if (ui.folderId !== f.id) selectFolder(f.id);
+      const n = P.parts.filter(p => p.folder === f.id).length;
+      openCtx(e.clientX, e.clientY, `<div class="ctx-title">📁 ${esc(f.name)}</div>
+        <button role="menuitem" class="danger" data-ctx="delFolder">🗑 폴더 삭제 <small>(안의 레이어는 남김)</small></button>
+        ${n ? `<button role="menuitem" class="danger" data-ctx="delFolderAll">🗑 폴더와 레이어 ${n}개 모두 삭제</button>` : ''}`, { folder: f.id });
+    }
+  });
+  ctxMenu.addEventListener('click', e => {
+    const b = e.target.closest('[data-ctx]');
+    if (!b || !ctxTarget) return;
+    const T = ctxTarget, act = b.dataset.ctx;
+    closeCtx();
+    if (act === 'delPart' && getPart(T.part)) deletePart(getPart(T.part));
+    if (act === 'delFolder' && getFolder(T.folder)) deleteFolder(getFolder(T.folder), false);
+    if (act === 'delFolderAll' && getFolder(T.folder)) deleteFolder(getFolder(T.folder), true);
+  });
+  document.addEventListener('mousedown', e => { if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) closeCtx(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !ctxMenu.hidden) { e.stopPropagation(); closeCtx(); } }, true);
+  window.addEventListener('scroll', () => { if (!ctxMenu.hidden) closeCtx(); }, true);
+  window.addEventListener('resize', closeCtx);
   function makeFolder() {
     const names = new Set(P.folders.map(f => f.name));
     let n = P.folders.length + 1;
@@ -1872,12 +1960,7 @@
     const t = e.target;
     const F = getFolder(ui.folderId);
     if (F) {
-      if (t.closest('#fdDel')) {
-        if (!confirm(`'${F.name}' 폴더를 지울까요? 안의 레이어는 그대로 남아요.`)) return;
-        mutate(() => { P.parts.forEach(p => { if (p.folder === F.id) p.folder = null; }); P.folders = P.folders.filter(x => x !== F); ui.folderId = null; });
-        toast('폴더를 지웠어요 (Ctrl+Z로 되돌리기)');
-        return;
-      }
+      if (t.closest('#fdDel')) { deleteFolder(F, false); return; }
       const out = t.closest('[data-act=fdout]');
       if (out) { mutate(() => putInFolder(getPart(out.dataset.id), null)); return; }
       if (t.closest('#fdClearMove')) { mutate(() => { if (F.fo) delete F.fo[ui.stateId]; if (F.len) delete F.len[ui.stateId]; ui.sel = null; }); return; }
@@ -1900,16 +1983,7 @@
       });
       return;
     }
-    if (t.closest('#edDel')) {
-      if (totalFrames(p) && !confirm(`'${p.name}' 파츠를 삭제할까요?`)) return;
-      mutate(() => {
-        const i = P.parts.indexOf(p);
-        P.parts.splice(i, 1);
-        ui.partId = P.parts[Math.min(i, P.parts.length - 1)] ? P.parts[Math.min(i, P.parts.length - 1)].id : null;
-      });
-      toast('파츠를 삭제했어요 (Ctrl+Z로 되돌리기)');
-      return;
-    }
+    if (t.closest('#edDel')) { deletePart(p); return; }
     const vb = t.closest('#edVariants button');
     if (vb) {
       if (vb.dataset.act === 'addv') {
