@@ -113,6 +113,8 @@
       for (const s in v.frames) for (const d in v.frames[s]) v.frames[s][d].forEach(fn);
       // 움직임 템플릿의 교체 프레임
       if (v.over) for (const s in v.over) for (const d in v.over[s]) for (const i in v.over[s][d]) fn(v.over[s][d][i]);
+      // 함께 쓰는 파츠에 따른 2버전 그림
+      if (v.alts) for (const s in v.alts) for (const d in v.alts[s]) for (const i in v.alts[s][d]) v.alts[s][d][i].forEach(a => fn(a.img));
     }
   }
   // 교체 프레임: v.over[sid][dir][frameIndex] = imgId
@@ -225,6 +227,38 @@
       else next[k + delta] = m[k];
     }
     if (v.fo && v.fo[sid]) v.fo[sid][dir] = next;
+    // 2버전 그림도 같은 프레임 번호를 따라감
+    const am = v.alts && v.alts[sid] && v.alts[sid][dir];
+    if (am) {
+      const nx = {};
+      for (const k of Object.keys(am).map(Number)) {
+        if (k < at) nx[k] = am[k];
+        else if (delta < 0 && k === at) continue;
+        else nx[k + delta] = am[k];
+      }
+      v.alts[sid][dir] = nx;
+    }
+  }
+  // ── 2버전(대체 그림): v.alts[sid][dir][프레임] = [{ img, part: 파츠id, v: 모양(0 = 모든 모양) }] ──
+  // 조건 파츠가 최종본에 보이면(그 모양이면) 이 칸은 img로 그려요. 앞에 있는 조건이 먼저.
+  const altsOf = (v, sid, dir, i) => (v.alts && v.alts[sid] && v.alts[sid][dir] && v.alts[sid][dir][i]) || [];
+  function setAlts(v, sid, dir, i, list) {
+    v.alts = v.alts || {}; v.alts[sid] = v.alts[sid] || {}; v.alts[sid][dir] = v.alts[sid][dir] || {};
+    if (list && list.length) v.alts[sid][dir][i] = list; else delete v.alts[sid][dir][i];
+  }
+  const altMet = a => { const q = getPart(a.part); return !!(q && shown(q) && (!a.v || q.active === a.v)); };
+  /** 이 파츠의 r(partFrames 결과) k번 프레임에 쓸 2버전 그림 id (없으면 null) */
+  function altFor(part, sid, dir, r, k) {
+    const v = activeV(part);
+    if (!v.alts) return null;
+    const opp = dir === 'left' ? 'right' : dir === 'right' ? 'left' : dir;
+    const via = r.via || '';
+    const s0 = via.startsWith('idle') ? 'idle' : sid, d0 = via === 'mirror' || via === 'idle+mirror' ? opp : dir;
+    let list = altsOf(v, s0, d0, k);
+    // 자동으로 붙은 기본 이미지(애니 1번·템플릿 자동 칸)는 따로 정한 게 없으면 기본(정지) 칸의 2버전을 따름
+    if (!list.length && s0 !== 'base') { const b = baseOf(part, dir); if (b && r.ids[k] === b.id) list = altsOf(v, 'base', b.dir, 0); }
+    const a = list.find(altMet);
+    return a && P.images[a.img] ? a.img : null;
   }
   function partFrames(part, sid, dir, depth = 0) {
     const r = rawFrames(part, sid, dir, depth);
@@ -336,7 +370,7 @@
       const { ids } = r;
       if (!ids.length) continue;
       const k = idx % ids.length;
-      const im = getImg(ids[k]);
+      const im = getImg(altFor(p, sid, dir, r, k) || ids[k]);
       if (!im) continue;
       const flip = r.fl ? r.fl[k] : r.flip;
       let [dx, dy] = r.offs ? r.offs[k] : [0, 0];
@@ -758,6 +792,7 @@
         for (let i = 0; i < a.length; i++) if (a[i] === oldId) a[i] = newId;
       }
       if (v.over) for (const sid in v.over) for (const d in v.over[sid]) for (const i in v.over[sid][d]) if (v.over[sid][d][i] === oldId) v.over[sid][d][i] = newId;
+      if (v.alts) for (const sid in v.alts) for (const d in v.alts[sid]) for (const i in v.alts[sid][d]) v.alts[sid][d][i].forEach(a => { if (a.img === oldId) a.img = newId; });
     }
   }
   /** 이미 같은 그림이 들어 있는 항목을 걸러냄 → [남길 항목들, 무시한 이름들] */
@@ -1813,6 +1848,7 @@
         <div class="frames mini" data-sid="base" data-dir="${d}">${(f[d] || []).map((id, i) => `<div class="thumb" draggable="true" data-i="${i}" title="${esc((P.images[id] || {}).name || '')} — Ctrl+드래그로 복사">
           <img src="${P.images[id] ? P.images[id].data : ''}" alt="${DIR_LABEL[d]} 기본 이미지"></div>`).join('')}</div></div>`).join('')}</div></div>`;
   }
+  const altTag = (p, sid, d, i) => { const l = altsOf(activeV(p), sid, d, i); return l.length ? `<span class="alt-tag" title="${esc(l.map(a => '+' + altLabel(a)).join(', '))}일 때 다른 그림">${l.length + 1}버전</span>` : ''; };
   function renderSector(p, st, d) {
     const arr = (vf(p)[st.id] && vf(p)[st.id][d]) || [];
     const m = motionOf(st.id);
@@ -1828,7 +1864,7 @@
     const k0 = b ? 1 : 0;
     const fo = foOf(activeV(p), st.id, d);
     const bThumb = b ? `<div class="thumb bfirst${selCls(p, st, d, 0)}" data-fi="0" tabindex="0" title="기본(정지) 이미지가 자동으로 1번에 들어가요 (기본을 바꾸면 같이 바뀌어요) · 클릭해서 위치 조정">
-        <img src="${P.images[b.id] ? P.images[b.id].data : ''}" alt="1번 프레임 (기본)"${imgShift(b.id, fo[0], b.flip)}><span class="no">1</span><span class="btag">기본</span>${offBadge(fo[0])}
+        <img src="${P.images[b.id] ? P.images[b.id].data : ''}" alt="1번 프레임 (기본)"${imgShift(b.id, fo[0], b.flip)}><span class="no">1</span><span class="btag">기본</span>${offBadge(fo[0])}${altTag(p, st.id, d, 0)}
         <button class="del" data-act="bdel" aria-label="1번 기본 이미지 빼기">${ICON.x}</button></div>` : '';
     return `<div class="sector" data-dir="${d}">
       <div class="sector-head"><b>${DIR_LABEL[d]}</b><span class="cnt">${DIR_SUB[d]} · ${arr.length + k0}프레임</span>
@@ -1840,7 +1876,7 @@
       </div>
       <div class="frames" data-sid="${st.id}" data-dir="${d}">
         ${bThumb}${arr.map((id, i) => `<div class="thumb${selCls(p, st, d, i + k0)}" draggable="true" data-i="${i}" data-fi="${i + k0}" tabindex="0" title="${esc((P.images[id] || {}).name || '')} · 클릭해서 위치 조정">
-            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1 + k0}번 프레임"${imgShift(id, fo[i + k0], false)}><span class="no">${i + 1 + k0}</span>${offBadge(fo[i + k0])}
+            <img src="${P.images[id] ? P.images[id].data : ''}" alt="${i + 1 + k0}번 프레임"${imgShift(id, fo[i + k0], false)}><span class="no">${i + 1 + k0}</span>${offBadge(fo[i + k0])}${altTag(p, st.id, d, i + k0)}
             <button class="del" data-act="del" aria-label="${i + 1 + k0}번 프레임 삭제">${ICON.x}</button></div>`).join('')}
         <button class="add-tile" data-act="add" aria-label="${DIR_LABEL[d]} 칸에 이미지 추가">${arr.length ? '+<br>추가' : '+<br>이미지<br>놓기'}</button>
       </div>${fposPanel(p, st, d, arr.length + k0, false)}</div>`;
@@ -1888,7 +1924,7 @@
         <button class="sm" data-act="fpzero" ${o[0] || o[1] ? '' : 'disabled'}>원위치</button>
         ${link ? '' : '<button class="sm" data-act="fpall" title="같은 번호 프레임의 다른 방향(앞·뒤·왼쪽·오른쪽)에도 같은 값">모든 방향에</button>'}
         ${motionSlot ? '<button class="sm" data-act="mrep" title="이 프레임만 다른 그림으로 교체">그림 교체</button>' : ''}
-        ${!folder && ui.mode === 'anim' ? '<button class="sm primary" data-act="pxedit" title="이 프레임에 직접 도트 찍기 (칸을 더블클릭해도 돼요)">✏️ 도트 편집</button>' : ''}
+        ${!folder ? '<button class="sm primary" data-act="pxedit" title="이 프레임에 직접 도트 찍기 (칸을 더블클릭해도 돼요)">✏️ 도트 편집</button>' : ''}
       </div>
       <label class="check link-dirs" title="켜면 앞·뒤·왼쪽·오른쪽의 같은 번호 프레임이 함께 움직여요"><input type="checkbox" id="fpLink" ${link ? 'checked' : ''}> 4방향 같이 움직이기</label>
       <p class="muted">선택한 칸에서 키보드 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>로도 1px씩 움직여요 (<kbd>Shift</kbd>+방향키 = 4px). 가운데 미리보기가 이 프레임에서 멈춰 있어 바로 확인돼요.</p>
@@ -1931,7 +1967,7 @@
           return `<div class="mslot${r.ov[i] ? ' over' : ''}${selCls(p, st, d, i)}" data-i="${i}" data-fi="${i}" data-dir="${d}" tabindex="0" role="button"
             title="${i + 1}번째 프레임 — ${r.ov[i] ? '교체 그림 (×로 되돌리기)' : '자동'} · 클릭하면 위치 조정, 그림을 끌어다 놓으면 이 프레임만 교체">
             <img src="${P.images[id] ? P.images[id].data : ''}" alt="" style="transform:translate(${dx * sc}px,${dy * sc}px)${fl ? ' scaleX(-1)' : ''}">
-            <span class="no">${i + 1}</span><span class="tag">${r.ov[i] ? '교체' : '자동'}</span>${offBadge(fo[i])}
+            <span class="no">${i + 1}</span><span class="tag">${r.ov[i] ? '교체' : '자동'}</span>${offBadge(fo[i])}${altTag(p, st.id, d, i)}
             ${r.ov[i] ? `<button class="del" data-act="mdel" aria-label="${i + 1}번 프레임 교체 취소">${ICON.x}</button>` : ''}</div>`; }).join('')}
       </div>
       ${fposPanel(p, st, d, m.n, true)}
@@ -2010,7 +2046,7 @@
       const sec0 = pick.closest('.sector'), d0 = sec0.dataset.dir, f0 = +pick.dataset.fi;
       // 같은 칸을 빠르게 두 번 = 도트 편집 (칸이 다시 그려져서 dblclick 이벤트 대신 직접 판단)
       const key = `${p.id}|${edSid()}|${d0}|${f0}`, now = Date.now();
-      if (ui.mode === 'anim' && lastPick.key === key && now - lastPick.t < 400) { lastPick = {}; openPixel(p, edSid(), d0, f0); return; }
+      if (lastPick.key === key && now - lastPick.t < 400) { lastPick = {}; openPixel(p, edSid(), d0, f0); return; }
       lastPick = { key, t: now };
       selectFrame(p, d0, f0); return;
     }
@@ -2801,6 +2837,11 @@
       p.active = keep;
       partsOut.push({ name: p.name, layer: layer + 1, layer_note: layer === 0 ? '맨 앞' : layer === P.parts.length - 1 ? '맨 뒤' : '', visible: p.visible, hidden_by_rule: hiddenBy(p) ? hiddenBy(p).name : null,
         position: { x: p.x, y: p.y }, folder: p.folder && getFolder(p.folder) ? getFolder(p.folder).name : null, active_shape: p.active, shapes,
+        conditional_versions: p.variants.flatMap(v => Object.entries(v.alts || {}).flatMap(([sid, ds]) => Object.entries(ds).flatMap(([d, fr]) => Object.entries(fr).map(([i, list]) => ({
+          shape: v.num, animation: getState(sid) ? getState(sid).name : sid, direction: d, frame: +i + 1,
+          versions: list.filter(a => getPart(a.part)).map((a, k) => ({ version: k + 2, image: imgPath[a.img] || null, when_used_with: getPart(a.part).name, when_shape: a.v || 'all',
+            sentence: `${p.name} 모양 ${v.num}의 ${getState(sid) ? getState(sid).name : sid} ${DIR_KO[d]} ${+i + 1}번 그림은 ${getPart(a.part).name}${a.v ? ' 모양 ' + a.v : ''}와(과) 함께 쓰일 때 ${k + 2}버전(${imgPath[a.img] || '?'})으로 바뀜` }))
+        }))))).filter(x => x.versions.length),
         layer_order_exceptions: liveRules(p).map(r => ({ shapes: r.v ? r.v : 'all', directions: r.dirs, position: r.pos, relative_to: getPart(r.target).name, note: r.note || null, active_now: ruleOn(p, r), sentence: ruleText(p, r) })) });
     });
     // 3) 최종 합성 프레임 PNG + 미리보기 GIF + 시트
@@ -2916,6 +2957,7 @@
       L.push(`### ${p.layer}. ${p.name}${p.layer_note ? ` (${p.layer_note})` : ''}`, `- 위치: x ${p.position.x}, y ${p.position.y}${p.folder ? ` · 폴더: ${p.folder}` : ''} · 보이기: ${p.visible ? '예' : '아니오'}${p.hidden_by_rule ? ` · 지금 '${p.hidden_by_rule}' 규칙 때문에 숨김` : ''}`,
         `- 모양(파츠넘버): ${p.shapes.map(s => s.shape).join(', ')} · 최종본에 쓰는 모양: ${p.active_shape}`);
       for (const e of p.layer_order_exceptions) L.push(`- ↕ 순서 예외: ${e.sentence}${e.note ? ` — ${e.note}` : ''}`);
+      for (const cv of p.conditional_versions) for (const x of cv.versions) L.push(`- 🔀 조건부 버전: ${x.sentence}`);
       for (const sh of p.shapes) {
         L.push('', `**모양 ${sh.shape}**${sh.in_use ? ' (사용 중)' : ''}${sh.hides_while_used.length ? ` — 이 모양일 때 숨기는 파츠: ${sh.hides_while_used.map(h => `${h.part} ${h.shape === 'all' ? '(전체)' : h.shape}`).join(', ')}` : ''}`, '');
         L.push('| 애니메이션 | 방향 | 프레임 순서 (이미지 · 반전 · 이동 · 출처) |', '|---|---|---|');
@@ -3090,7 +3132,7 @@
   /** 고른 칸의 상태: 어떤 그림을, 어디에 그리는지 */
   function pixCell(p, sid, dir, fi) {
     const st = getState(sid);
-    if (!st || st.still) return { err: '애니메이션 탭에서 애니메이션 프레임을 골라 주세요' };
+    if (!st) return { err: '애니메이션을 찾을 수 없어요' };
     const r = partFrames(p, sid, dir);
     if (fi >= r.ids.length) return { err: '그릴 프레임이 없어요' };
     const flip = r.fl ? r.fl[fi] : r.flip;
@@ -3108,26 +3150,86 @@
     if (c.err) { toast(c.err, 4000); return; }
     const im = getImg(c.id) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = c.rec.data; });
     if (!im) { toast('이미지를 불러오지 못했어요'); return; }
-    Object.assign(PX, { cell: c, undo: [], redo: [], dirty: false, open: true });
+    Object.assign(PX, { cell: c, dirty: false, open: true });
     const w = im.naturalWidth, h = im.naturalHeight;
     PX.work = document.createElement('canvas'); PX.work.width = w; PX.work.height = h;
     PX.wctx = PX.work.getContext('2d', { willReadFrequently: true });
-    PX.wctx.drawImage(im, 0, 0);
-    PX.img = PX.wctx.getImageData(0, 0, w, h);
+    const toData = img => { PX.work.width = img.naturalWidth; PX.work.height = img.naturalHeight; PX.wctx.clearRect(0, 0, PX.work.width, PX.work.height); PX.wctx.drawImage(img, 0, 0); return PX.wctx.getImageData(0, 0, PX.work.width, PX.work.height); };
+    // 1버전 = 이 칸의 그림, 2버전부터 = 함께 쓰는 파츠에 따른 대체 그림
+    PX.vers = [{ alt: null, img: toData(im), undo: [], redo: [], dirty: false }];
+    for (const a of altsOf(activeV(p), sid, dir, fi)) {
+      const ai = getImg(a.img) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = (P.images[a.img] || {}).data || ''; });
+      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0 }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
+    }
+    PX.altsChanged = false;
+    pxUseVer(0, true);
     // 다른 레이어 합성 (같은 애니·방향·프레임)
     const others = new Set(P.parts.filter(q => q !== p).map(q => q.id));
     PX.others = compose(sid, dir, fi, document.createElement('canvas'), others);
     // 보이는 영역 = 캔버스 ∪ 이미지
     const x0 = Math.min(0, c.x), y0 = Math.min(0, c.y);
     PX.view = { x0, y0, w: Math.max(P.canvas.w, c.x + w) - x0, h: Math.max(P.canvas.h, c.y + h) - y0 };
-    const shared = refCount(c.id) > 1 || (c.r.ids.indexOf(c.id) !== fi) || isBaseLinked(c);
-    $('#pxInfo').textContent = `${p.name} · ${c.st.name} · ${DIR_LABEL[dir]} ${fi + 1}번 프레임 · ${w}×${h}px` + (shared ? ' · 다른 칸과 같이 쓰는 그림이라, 적용하면 이 칸만 새 그림으로 바뀌어요' : '');
+    const shared = refCount(c.id) > 1 || (c.r.ids.indexOf(c.id) !== fi) || (isBaseLinked(c) && !c.st.still);
+    $('#pxInfo').textContent = `${p.name} · ${c.st.name} · ${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'} · ${w}×${h}px` +
+      (c.st.still ? ' · 기본(정지) 이미지라 애니 1번에 자동으로 붙은 칸도 같이 바뀌어요' : shared ? ' · 다른 칸과 같이 쓰는 그림이라, 적용하면 이 칸만 새 그림으로 바뀌어요' : '');
     pixDlg.showModal();
+    pxVersUI();
     pxFit();
     pxPalettes();
     pxSyncTools();
   }
   const isBaseLinked = c => { const b = baseOf(c.p, c.dir); return !!(b && b.id === c.id); };
+  function pxUseVer(i, quiet) {
+    if (PX.vers[PX.cur] && !quiet) PX.vers[PX.cur].img = PX.img;
+    PX.cur = i;
+    const ver = PX.vers[i];
+    PX.img = ver.img; PX.undo = ver.undo; PX.redo = ver.redo;
+    if (PX.work.width !== PX.img.width || PX.work.height !== PX.img.height) { PX.work.width = PX.img.width; PX.work.height = PX.img.height; }
+    if (!quiet) { pxVersUI(); pxRender(); pxPalettes(); }
+  }
+  const altLabel = a => { const q = getPart(a.part); return q ? `${q.name}${a.v ? ' 모양 ' + a.v : ''}` : '조건 없음'; };
+  function pxVersUI() {
+    const c = PX.cell, others = P.parts.filter(q => q !== c.p);
+    const ver = PX.vers[PX.cur];
+    const tabs = PX.vers.map((x, i) => `<button type="button" data-ver="${i}" class="${i === PX.cur ? 'on' : ''}" title="${i ? `'${esc(altLabel(x.alt))}'와(과) 함께 쓰일 때 이 그림을 써요` : '평소에 쓰는 그림'}">${i + 1}버전${i ? ` <small>+${esc(altLabel(x.alt))}</small>` : ' <small>기본</small>'}${x.dirty ? ' •' : ''}</button>`).join('');
+    let cond = '';
+    if (ver.alt) {
+      const q = getPart(ver.alt.part);
+      cond = `<div class="pix-cond"><b>${PX.cur + 1}버전 조건</b> — 이 파츠와 함께 쓰일 때:
+        <select id="pxAltPart" aria-label="함께 쓰는 파츠">${others.map(o => `<option value="${o.id}"${o.id === ver.alt.part ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+        <select id="pxAltV" aria-label="모양">${[`<option value="0">모든 모양</option>`, ...(q ? q.variants : []).map(x => `<option value="${x.num}"${x.num === ver.alt.v ? ' selected' : ''}>모양 ${x.num}</option>`)].join('')}</select>
+        <button type="button" class="sm danger" id="pxAltDel">이 버전 삭제</button></div>`;
+    }
+    $('#pxVers').innerHTML = `<div class="pix-tabs">${tabs}
+      ${others.length ? '<button type="button" class="sm" id="pxAltAdd" title="지금 그림을 복사해서, 특정 파츠와 함께 쓰일 때만 쓰는 버전을 만들어요">+ 버전 추가</button>' : ''}</div>${cond}`;
+  }
+  $('#pxVers').addEventListener('click', e => {
+    const t = e.target.closest('[data-ver]');
+    if (t) { pxUseVer(+t.dataset.ver); return; }
+    if (e.target.closest('#pxAltAdd')) {
+      const c = PX.cell, q = P.parts.find(o => o !== c.p);
+      PX.vers[PX.cur].img = PX.img;
+      const src = PX.vers[PX.cur].img;
+      PX.vers.push({ alt: { part: q.id, v: 0 }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
+      PX.altsChanged = true; PX.dirty = true;
+      pxUseVer(PX.vers.length - 1);
+      toast('지금 그림을 복사해 새 버전을 만들었어요. 위에서 함께 쓰는 파츠를 고르고 그려 주세요', 4500);
+      return;
+    }
+    if (e.target.closest('#pxAltDel')) {
+      if (!confirm(`${PX.cur + 1}버전을 지울까요?`)) return;
+      PX.vers.splice(PX.cur, 1); PX.altsChanged = true; PX.dirty = true;
+      pxUseVer(0, true); pxVersUI(); pxRender(); pxPalettes();
+    }
+  });
+  $('#pxVers').addEventListener('change', e => {
+    const ver = PX.vers[PX.cur];
+    if (!ver.alt) return;
+    if (e.target.id === 'pxAltPart') { ver.alt = { part: e.target.value, v: 0 }; }
+    if (e.target.id === 'pxAltV') { ver.alt.v = +e.target.value; }
+    PX.altsChanged = true; PX.dirty = true;
+    pxVersUI();
+  });
   function pxFit() {
     const sw = pxStage.clientWidth - 40, sh = pxStage.clientHeight - 40;
     PX.zoom = clamp(Math.floor(Math.min(sw / PX.view.w, sh / PX.view.h)), 1, 48);
@@ -3144,6 +3246,7 @@
     // 체크 배경 (캔버스 픽셀 단위)
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { g.fillStyle = (x + y) % 2 ? '#e3e9f3' : '#f6f8fc'; g.fillRect(x * z, y * z, z, z); }
     if ($('#pxOthers').checked) { g.globalAlpha = 0.35; g.drawImage(PX.others, -x0 * z, -y0 * z, PX.others.width * z, PX.others.height * z); g.globalAlpha = 1; }
+    if (PX.vers) PX.vers[PX.cur].img = PX.img;
     PX.wctx.putImageData(PX.img, 0, 0);
     g.drawImage(PX.work, (c.x - x0) * z, (c.y - y0) * z, PX.work.width * z, PX.work.height * z);
     if ($('#pxGrid').checked && z >= 6) {
@@ -3218,11 +3321,13 @@
     }
     return null;
   }
-  const pxSnap = () => { PX.undo.push(new ImageData(new Uint8ClampedArray(PX.img.data), PX.img.width, PX.img.height)); if (PX.undo.length > 100) PX.undo.shift(); PX.redo = []; };
+  const pxSnap = () => { PX.undo.push(new ImageData(new Uint8ClampedArray(PX.img.data), PX.img.width, PX.img.height)); if (PX.undo.length > 100) PX.undo.shift(); PX.redo.length = 0; };
+  // 그린 칸 표시 (버전마다)
+  function pxMark() { PX.dirty = true; const ver = PX.vers && PX.vers[PX.cur]; if (ver) { ver.dirty = true; ver.img = PX.img; } }
   function pxUndo(redo) {
     const from = redo ? PX.redo : PX.undo, to = redo ? PX.undo : PX.redo;
     if (!from.length) return;
-    to.push(PX.img); PX.img = from.pop(); PX.dirty = true; pxRender(); pxPalettes();
+    to.push(PX.img); PX.img = from.pop(); pxMark(); pxRender(); pxPalettes();
   }
   function pxSetColor(c, keepRecent) {
     PX.color = c;
@@ -3266,10 +3371,10 @@
     const [x, y, cx, cy] = pxAt(e);
     const tool = e.altKey ? 'picker' : e.button === 2 ? 'eraser' : PX.tool;
     if (tool === 'picker') { const c = pxPick(x, y, cx, cy); if (c) pxSetColor(c); else toast('투명한 곳이에요'); return; }
-    if (tool === 'fill') { pxSnap(); if (pxFill(x, y)) { PX.dirty = true; pxRender(); pxPalettes(); } else PX.undo.pop(); return; }
+    if (tool === 'fill') { pxSnap(); if (pxFill(x, y)) { pxMark(); pxRender(); pxPalettes(); } else PX.undo.pop(); return; }
     pxSnap();
     pxDraw = { last: [x, y], erase: tool === 'eraser' };
-    pxDab(x, y, pxDraw.erase); PX.dirty = true; pxRender();
+    pxDab(x, y, pxDraw.erase); pxMark(); pxRender();
   });
   pxCanvas.addEventListener('pointermove', e => {
     if (!PX.open) return;
@@ -3351,20 +3456,44 @@
   function pxFileName() {
     const c = PX.cell;
     const own = !isBaseLinked(c) && refCount(c.id) === 1 && c.r.ids.indexOf(c.id) === c.fi && !(c.r.via === 'motion' && !(c.r.ov && c.r.ov[c.fi]));
-    if (own) return c.rec.name;
-    return `${c.p.name}_${DIR_TO_KO[c.dir]}_${activeV(c.p).num}_${c.st.name}_${c.fi + 1}.png`;
+    const base = c.st.still ? `${c.p.name}_${DIR_TO_KO[c.dir]}_${activeV(c.p).num}` : `${c.p.name}_${DIR_TO_KO[c.dir]}_${activeV(c.p).num}_${c.st.name}_${c.fi + 1}`;
+    if (PX.cur > 0) return `${(own ? c.rec.name.replace(/\.[a-z]+$/i, '') : base)}_v${PX.cur + 1}.png`;
+    if (own || (c.st.still && !refCountOthers(c))) return c.rec.name;
+    return base + '.png';
+  }
+  const refCountOthers = c => refCount(c.id) > 1;
+  // 버전 하나를 PNG 이미지 기록으로
+  async function pxMakeRec(i) {
+    const keep = PX.cur;
+    PX.vers[PX.cur].img = PX.img;
+    PX.cur = i;
+    const img = PX.vers[i].img;
+    PX.work.width = img.width; PX.work.height = img.height;
+    PX.wctx.putImageData(img, 0, 0);
+    const name = pxFileName();
+    const data = PX.work.toDataURL('image/png');
+    PX.cur = keep;
+    const k = PX.vers[keep].img; PX.work.width = k.width; PX.work.height = k.height;
+    const im = new Image(); im.src = data;
+    await im.decode();
+    const rec = { id: 'img_' + uid(), name, orig: name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im) };
+    imgCache.set(rec.id, im);
+    return rec;
   }
   async function pxApply() {
     if (!PX.dirty) { pxClose(true); return; }
     const c = PX.cell, p = c.p, v = activeV(p), { sid, dir, fi } = c;
-    PX.wctx.putImageData(PX.img, 0, 0);
-    const data = PX.work.toDataURL('image/png');
-    const im = new Image(); im.src = data;
-    try { await im.decode(); } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
-    const name = pxFileName();
-    const rec = { id: 'img_' + uid(), name, orig: name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im) };
-    imgCache.set(rec.id, im);
+    let rec = null, altRecs = [];
+    try {
+      if (PX.vers[0].dirty) rec = await pxMakeRec(0);
+      for (let i = 1; i < PX.vers.length; i++) altRecs.push(PX.vers[i].dirty || !PX.vers[i].src ? await pxMakeRec(i) : null);
+    } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
+    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0 }));
+    const altDirty = PX.altsChanged || altRecs.some(Boolean);
     mutate(() => {
+      registerImages(altRecs.filter(Boolean));
+      if (altDirty) setAlts(v, sid, dir, fi, altList);
+      if (!rec) return;
       registerImages([rec]);
       if (c.r.via === 'motion') { setOver(v, sid, dir, fi, rec.id); return; }
       const arr = sector(p, sid, dir);
@@ -3377,7 +3506,8 @@
     });
     PX.dirty = false;
     pxClose(true);
-    toast(`${DIR_LABEL[dir]} ${fi + 1}번 프레임에 그린 내용을 적용했어요 ('${c.st.name}'에서만 바뀌어요 · Ctrl+Z로 되돌리기)`, 4500);
+    const nAlt = altList.length;
+    toast(`${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'}에 적용했어요${nAlt ? ` · 버전 ${nAlt + 1}개 (${altList.map(a => '+' + altLabel(a)).join(', ')})` : ''} (${c.st.still ? '기본(정지)' : `'${c.st.name}'에서만`} · Ctrl+Z로 되돌리기)`, 5000);
   }
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────

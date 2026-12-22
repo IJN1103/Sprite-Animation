@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261222c">
+  <link rel="stylesheet" href="css/style.css?v=20261223a">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -260,6 +260,7 @@
           <label class="check"><input type="checkbox" id="pxGrid" checked> 격자</label>
           <span id="pxPos" class="muted"></span>
         </div>
+        <div class="pix-vers" id="pxVers"></div>
         <div class="pix-stage" id="pxStage" tabindex="-1"><canvas id="pxCanvas"></canvas></div>
       </div>
       <div class="pix-side">
@@ -339,6 +340,9 @@
           <li><b>도트 편집</b> — 애니메이션 탭에서 프레임 칸을 <b>더블클릭</b>하거나, 칸을 고르고 위치 창의 <b>✏️ 도트 편집</b>을 누르면 그림판이 열려요.
             브러쉬(<kbd>B</kbd>)·지우개(<kbd>E</kbd>, 우클릭)·스포이드(<kbd>I</kbd>, <kbd>Alt</kbd>+클릭)·채우기(<kbd>G</kbd>), 크기 <kbd>[</kbd> <kbd>]</kbd>, 색 팔레트(최근 색·이 이미지 색·내 팔레트·기본 팔레트)가 있어요. 다른 레이어는 흐리게 보여요.
             <b>적용</b>하면 그 애니메이션의 그 칸에만 반영돼요(다른 애니·기본 이미지는 그대로). <b>PNG 다운로드</b>로 같은 이름 파일을 받아 원본 폴더에 덮어쓰면 PC 파일도 바뀌어요.</li>
+          <li><b>조건부 버전 (2버전)</b> — 도트 편집 창 위쪽의 <b>+ 버전 추가</b>를 누르면 지금 그림이 복사된 2버전이 생겨요. 조건(함께 쓰이는 파츠 · 모든 모양/특정 모양)을 고르고 그리면,
+            그 파츠가 최종본에 보일 때만 <b>그 칸</b>이 2버전으로 바뀌어요. 예: 앞머리 우측 기본 이미지의 2버전 = 뒷머리와 함께일 때.
+            기본(정지) 칸의 버전은 애니 1번에 자동으로 붙은 기본 이미지에도 따라가요. 미리보기 탭의 기본 칸도 더블클릭하면 도트 편집이 열려요. 버전이 있는 칸에는 <b>N버전</b> 표시가 붙어요.</li>
           <li><b>레이어 우클릭</b> — 레이어 목록에서 레이어를 우클릭하면 <b>삭제</b> 메뉴가 떠요. 폴더를 우클릭하면 폴더만 지우기(안의 레이어는 남김) / 폴더와 레이어 모두 지우기를 고를 수 있어요.</li>
           <li><b>우클릭 복사</b> — 칸 안의 이미지를 <b>마우스 오른쪽 버튼</b>으로 누르면 같은 칸 바로 뒤에 복사돼요(위치값도 같이). 미리보기·애니메이션 탭, 기본 이미지 줄 모두 돼요.
             움직임 템플릿 칸에서는 그 프레임 그림이 다음 칸에 교체 그림으로 복사돼요. <kbd>Ctrl</kbd>+<kbd>Z</kbd>로 되돌릴 수 있어요.</li>
@@ -410,10 +414,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261222c"></script>
-  <script src="js/zip.js?v=20261222c"></script>
-  <script src="js/store.js?v=20261222c"></script>
-  <script src="js/sample.js?v=20261222c"></script>
-  <script src="js/app.js?v=20261222c"></script>
+  <script src="js/gif.js?v=20261223a"></script>
+  <script src="js/zip.js?v=20261223a"></script>
+  <script src="js/store.js?v=20261223a"></script>
+  <script src="js/sample.js?v=20261223a"></script>
+  <script src="js/app.js?v=20261223a"></script>
 </body>
 </html>
