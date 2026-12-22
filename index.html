@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261222b">
+  <link rel="stylesheet" href="css/style.css?v=20261222c">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -230,6 +230,62 @@
     </form>
   </dialog>
 
+  <dialog id="pixDlg" class="dlg pix-dlg" aria-labelledby="pxTitle">
+    <div class="pix-head">
+      <h2 id="pxTitle">도트 편집</h2>
+      <span id="pxInfo" class="muted"></span>
+      <button type="button" class="sm" id="pxClose" aria-label="닫기">✕</button>
+    </div>
+    <div class="pix-body">
+      <div class="pix-tools" role="toolbar" aria-label="도구">
+        <button type="button" data-tool="brush" title="브러쉬 (B)">✏️<small>브러쉬</small></button>
+        <button type="button" data-tool="eraser" title="지우개 (E) · 우클릭으로도 지워져요">🧽<small>지우개</small></button>
+        <button type="button" data-tool="picker" title="스포이드 (I) · Alt+클릭으로도 돼요">💧<small>스포이드</small></button>
+        <button type="button" data-tool="fill" title="채우기 (G)">🪣<small>채우기</small></button>
+        <div class="pix-size">
+          <span>크기</span>
+          <button type="button" id="pxSizeDown" class="sm" title="작게 ( [ )">−</button>
+          <b id="pxSizeVal">1</b>
+          <button type="button" id="pxSizeUp" class="sm" title="크게 ( ] )">+</button>
+          <input type="range" id="pxSize" min="1" max="16" value="1" aria-label="브러쉬 크기">
+        </div>
+      </div>
+      <div class="pix-main">
+        <div class="pix-bar">
+          <button type="button" class="sm" id="pxZoomOut" title="축소">−</button>
+          <span id="pxZoomVal">8×</span>
+          <button type="button" class="sm" id="pxZoomIn" title="확대">+</button>
+          <button type="button" class="sm" id="pxFit">화면에 맞춤</button>
+          <label class="check"><input type="checkbox" id="pxOthers" checked> 다른 레이어 흐리게 보기</label>
+          <label class="check"><input type="checkbox" id="pxGrid" checked> 격자</label>
+          <span id="pxPos" class="muted"></span>
+        </div>
+        <div class="pix-stage" id="pxStage" tabindex="-1"><canvas id="pxCanvas"></canvas></div>
+      </div>
+      <div class="pix-side">
+        <div class="pix-color">
+          <span class="pix-cur" id="pxCur" title="지금 색"></span>
+          <input type="color" id="pxColor" value="#000000" aria-label="색 고르기">
+          <input type="text" id="pxHex" value="#000000" maxlength="7" aria-label="색 코드">
+        </div>
+        <h4>최근 색</h4><div class="pix-pal" id="pxRecent"></div>
+        <h4>이 이미지 색</h4><div class="pix-pal" id="pxImgPal"></div>
+        <h4>내 팔레트 <button type="button" class="sm" id="pxPalAdd" title="지금 색을 내 팔레트에 추가">+ 지금 색</button></h4>
+        <div class="pix-pal" id="pxMyPal"></div>
+        <h4>기본 팔레트</h4><div class="pix-pal" id="pxDefPal"></div>
+        <p class="muted pix-help">칸을 누르면 색 선택 · 내 팔레트 칸은 우클릭으로 지워요.<br><kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> 되돌리기 · 마우스 휠 확대 · <kbd>Space</kbd>+드래그 이동</p>
+      </div>
+    </div>
+    <div class="pix-foot">
+      <button type="button" class="sm" id="pxUndo" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+      <button type="button" class="sm" id="pxRedo" title="다시 실행 (Ctrl+Y)">↷ 다시</button>
+      <span class="spacer"></span>
+      <button type="button" id="pxDownload" title="지금 그림을 PNG 파일로 내려받기">PNG 다운로드</button>
+      <button type="button" id="pxCancel">취소</button>
+      <button type="button" class="primary" id="pxApply">적용</button>
+    </div>
+  </dialog>
+
   <dialog id="helpDlg" class="dlg">
     <form method="dialog">
       <h2>사용 방법</h2>
@@ -280,6 +336,9 @@
             파일 이름으로도 돼요: 템플릿이 켜진 애니에 <code>눈_정면_1_숨쉬기_4.png</code>를 올리면 4번째 프레임만 교체돼요. ×를 누르면 자동으로 돌아가요.</li>
           <li><b>모양별 숨김 규칙</b> — 파츠 편집의 <b>「모양 N일 때 숨길 파츠」</b>에서 고르면, 그 모양이 쓰이는 동안 다른 파츠(또는 그 파츠의 특정 모양)가 최종본·조작 테스트·내보내기에서 빠져요.
             예: 눈매 모양 2 → 눈동자 1 숨김. 숨겨진 파츠는 목록에 <b>숨김</b> 표시가 떠요.</li>
+          <li><b>도트 편집</b> — 애니메이션 탭에서 프레임 칸을 <b>더블클릭</b>하거나, 칸을 고르고 위치 창의 <b>✏️ 도트 편집</b>을 누르면 그림판이 열려요.
+            브러쉬(<kbd>B</kbd>)·지우개(<kbd>E</kbd>, 우클릭)·스포이드(<kbd>I</kbd>, <kbd>Alt</kbd>+클릭)·채우기(<kbd>G</kbd>), 크기 <kbd>[</kbd> <kbd>]</kbd>, 색 팔레트(최근 색·이 이미지 색·내 팔레트·기본 팔레트)가 있어요. 다른 레이어는 흐리게 보여요.
+            <b>적용</b>하면 그 애니메이션의 그 칸에만 반영돼요(다른 애니·기본 이미지는 그대로). <b>PNG 다운로드</b>로 같은 이름 파일을 받아 원본 폴더에 덮어쓰면 PC 파일도 바뀌어요.</li>
           <li><b>레이어 우클릭</b> — 레이어 목록에서 레이어를 우클릭하면 <b>삭제</b> 메뉴가 떠요. 폴더를 우클릭하면 폴더만 지우기(안의 레이어는 남김) / 폴더와 레이어 모두 지우기를 고를 수 있어요.</li>
           <li><b>우클릭 복사</b> — 칸 안의 이미지를 <b>마우스 오른쪽 버튼</b>으로 누르면 같은 칸 바로 뒤에 복사돼요(위치값도 같이). 미리보기·애니메이션 탭, 기본 이미지 줄 모두 돼요.
             움직임 템플릿 칸에서는 그 프레임 그림이 다음 칸에 교체 그림으로 복사돼요. <kbd>Ctrl</kbd>+<kbd>Z</kbd>로 되돌릴 수 있어요.</li>
@@ -351,10 +410,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261222b"></script>
-  <script src="js/zip.js?v=20261222b"></script>
-  <script src="js/store.js?v=20261222b"></script>
-  <script src="js/sample.js?v=20261222b"></script>
-  <script src="js/app.js?v=20261222b"></script>
+  <script src="js/gif.js?v=20261222c"></script>
+  <script src="js/zip.js?v=20261222c"></script>
+  <script src="js/store.js?v=20261222c"></script>
+  <script src="js/sample.js?v=20261222c"></script>
+  <script src="js/app.js?v=20261222c"></script>
 </body>
 </html>

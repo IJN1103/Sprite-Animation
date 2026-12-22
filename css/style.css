@@ -493,3 +493,39 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 @keyframes flashPart{0%,40%{box-shadow:0 0 0 3px rgba(47,111,237,.45)}100%{box-shadow:none}}
 .folder-name .folder-peek{display:block;font-size:11px;font-weight:normal;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .folder-item.selected .folder-name .folder-peek{color:rgba(255,255,255,.85)}
+/* 도트 편집 */
+.pix-dlg{width:min(1180px,97vw);max-width:none;height:min(820px,94vh);display:none;flex-direction:column}
+.pix-dlg[open]{display:flex}
+.pix-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.pix-head h2{margin:0;font-size:16px;color:var(--primary-600)}
+.pix-head #pxInfo{flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pix-body{flex:1;display:flex;min-height:0}
+.pix-tools{display:flex;flex-direction:column;gap:6px;padding:10px;border-right:1px solid var(--border);width:86px}
+.pix-tools [data-tool]{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;font-size:18px;border-radius:8px}
+.pix-tools [data-tool] small{font-size:11px}
+.pix-tools [data-tool].on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.pix-size{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px;margin-top:8px;font-size:12px;color:var(--muted)}
+.pix-size span{width:100%;text-align:center}
+.pix-size b{min-width:1.6em;text-align:center;color:var(--text)}
+.pix-size input{width:100%}
+.pix-main{flex:1;display:flex;flex-direction:column;min-width:0}
+.pix-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px}
+.pix-bar #pxPos{margin-left:auto;font-variant-numeric:tabular-nums}
+.pix-stage{flex:1;overflow:auto;background:#e9edf4;display:grid;place-items:center;padding:16px;position:relative}
+.pix-stage canvas{image-rendering:pixelated;cursor:crosshair;box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.pix-stage.panning canvas{cursor:grab}
+.pix-side{width:240px;border-left:1px solid var(--border);padding:10px;overflow:auto}
+.pix-side h4{font-size:12px;color:var(--muted);margin:12px 0 6px;display:flex;align-items:center;justify-content:space-between}
+.pix-color{display:flex;align-items:center;gap:6px}
+.pix-cur{width:36px;height:36px;border-radius:8px;border:2px solid var(--border-strong);flex:none}
+.pix-color input[type=color]{width:40px;height:36px;padding:0;border:none;background:none}
+.pix-color input[type=text]{width:84px;font-family:monospace}
+.pix-pal{display:flex;flex-wrap:wrap;gap:3px;min-height:20px}
+.pix-pal button{width:20px;height:20px;padding:0;border-radius:4px;border:1px solid rgba(0,0,0,.2);min-width:0}
+.pix-pal button.on{outline:2px solid var(--primary);outline-offset:1px}
+.pix-pal em{font-size:11px;color:var(--muted)}
+.pix-help{font-size:11px;line-height:1.6;margin-top:12px}
+.pix-foot{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border)}
+.pix-foot .spacer{flex:1}
+@media (max-width:820px){.pix-side{width:170px}.pix-tools{width:70px}}
+.pix-stage:focus{outline:none}

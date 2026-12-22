@@ -1888,6 +1888,7 @@
         <button class="sm" data-act="fpzero" ${o[0] || o[1] ? '' : 'disabled'}>원위치</button>
         ${link ? '' : '<button class="sm" data-act="fpall" title="같은 번호 프레임의 다른 방향(앞·뒤·왼쪽·오른쪽)에도 같은 값">모든 방향에</button>'}
         ${motionSlot ? '<button class="sm" data-act="mrep" title="이 프레임만 다른 그림으로 교체">그림 교체</button>' : ''}
+        ${!folder && ui.mode === 'anim' ? '<button class="sm primary" data-act="pxedit" title="이 프레임에 직접 도트 찍기 (칸을 더블클릭해도 돼요)">✏️ 도트 편집</button>' : ''}
       </div>
       <label class="check link-dirs" title="켜면 앞·뒤·왼쪽·오른쪽의 같은 번호 프레임이 함께 움직여요"><input type="checkbox" id="fpLink" ${link ? 'checked' : ''}> 4방향 같이 움직이기</label>
       <p class="muted">선택한 칸에서 키보드 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>로도 1px씩 움직여요 (<kbd>Shift</kbd>+방향키 = 4px). 가운데 미리보기가 이 프레임에서 멈춰 있어 바로 확인돼요.</p>
@@ -2005,7 +2006,14 @@
     if (md) { const sl = md.closest('.mslot'); setSlot(p, sl.dataset.dir, +sl.dataset.i, null); toast(`${+sl.dataset.i + 1}번 프레임을 자동으로 되돌렸어요`); return; }
     // 썸네일 클릭 → 프레임 선택 (위치 조정)
     const pick = t.closest('.thumb[data-fi], .mslot');
-    if (pick && !t.closest('button')) { const sec0 = pick.closest('.sector'); selectFrame(p, sec0.dataset.dir, +pick.dataset.fi); return; }
+    if (pick && !t.closest('button')) {
+      const sec0 = pick.closest('.sector'), d0 = sec0.dataset.dir, f0 = +pick.dataset.fi;
+      // 같은 칸을 빠르게 두 번 = 도트 편집 (칸이 다시 그려져서 dblclick 이벤트 대신 직접 판단)
+      const key = `${p.id}|${edSid()}|${d0}|${f0}`, now = Date.now();
+      if (ui.mode === 'anim' && lastPick.key === key && now - lastPick.t < 400) { lastPick = {}; openPixel(p, edSid(), d0, f0); return; }
+      lastPick = { key, t: now };
+      selectFrame(p, d0, f0); return;
+    }
     if (t.closest('[data-act=oradd]')) {
       const dirs = [...editor.querySelectorAll('input[name=orDir]:checked')].map(x => x.value);
       if (!dirs.length) { toast('방향을 하나 이상 골라 주세요'); return; }
@@ -2033,6 +2041,7 @@
     const act = btn.dataset.act;
     if (act === 'add') { fileTarget = { dir }; fileImages.click(); }
     if (fposClick(btn, dir)) return;
+    if (act === 'pxedit' && ui.sel) { openPixel(p, edSid(), dir, ui.sel.i); return; }
     if (act === 'mrep' && ui.sel) { fileTarget = { dir, slot: ui.sel.i }; fileImages.click(); return; }
     if (act === 'bdel') { mutate(() => { setNoBase(activeV(p), edSid(), dir, true); }); toast(`${DIR_LABEL[dir]} 칸의 1번 기본 이미지를 뺐어요 ('+ 기본을 1번에'로 다시 넣기)`); return; }
     if (act === 'bin') { mutate(() => { setNoBase(activeV(p), edSid(), dir, false); }); return; }
@@ -2141,6 +2150,7 @@
     toast(`${DIR_LABEL[dir]} ${i + 1}번 프레임을 '${recs[0].name}'(으)로 교체했어요`);
   }
 
+  let lastPick = {};
   // 우클릭 = 같은 칸(섹션)에 바로 뒤로 복사 (미리보기·애니메이션 공통)
   editor.addEventListener('contextmenu', e => {
     const p = selPart();
@@ -3066,6 +3076,309 @@
     toast('예제를 불러왔어요! W A S D로 움직이고 J로 액션, K로 숨쉬기(움직임 템플릿 예시) · 머리는 모양 1/2를 바꿔 볼 수 있어요', 5000);
   }
   $('#btnSample').addEventListener('click', loadSample);
+
+  // ── 도트 편집 (애니메이션 탭) ───────────────────────────
+  // 편집 결과는 늘 새 이미지로 저장 (되돌리기 가능). 바뀌는 건 '이 애니메이션·방향·프레임 칸' 하나뿐.
+  const pixDlg = $('#pixDlg'), pxCanvas = $('#pxCanvas'), pxStage = $('#pxStage');
+  const DEF_PAL = ['#000000', '#1d1d29', '#3b3b4f', '#5d5d75', '#8a8aa3', '#b8b8cc', '#e4e4ee', '#ffffff',
+    '#5a2e1c', '#8b4a2b', '#c27a4a', '#e8b48a', '#f7dcc0', '#ffe9dc', '#f4a6a6', '#e86a6a',
+    '#c0303a', '#7a1a2a', '#f29a3a', '#f7d046', '#fff3a0', '#9ad24a', '#3fa34d', '#1f6b45',
+    '#2f6fed', '#1f3fa8', '#58c4f0', '#a0e4f7', '#7a4ac8', '#c08ae8', '#f07ac8', '#ffd0ec'];
+  const PX = { open: false, tool: 'brush', size: 1, color: [0, 0, 0, 255], zoom: 8, recent: [], undo: [], redo: [], dirty: false };
+  const hex2rgba = h => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ''); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255, 255]; };
+  const rgba2hex = c => '#' + c.slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join('');
+  /** 고른 칸의 상태: 어떤 그림을, 어디에 그리는지 */
+  function pixCell(p, sid, dir, fi) {
+    const st = getState(sid);
+    if (!st || st.still) return { err: '애니메이션 탭에서 애니메이션 프레임을 골라 주세요' };
+    const r = partFrames(p, sid, dir);
+    if (fi >= r.ids.length) return { err: '그릴 프레임이 없어요' };
+    const flip = r.fl ? r.fl[fi] : r.flip;
+    if (r.via && r.via.startsWith('idle')) return { err: `이 칸은 '${st.name}'에 그림이 없어 아이들을 빌려 쓰는 중이라 여기서 그릴 수 없어요` };
+    if (flip || r.via === 'mirror') return { err: '반대쪽 그림을 좌우 반전해서 쓰는 칸이라 그릴 수 없어요. 이 방향에 그림을 먼저 넣어 주세요' };
+    const id = r.ids[fi], rec = P.images[id];
+    if (!rec) return { err: '이미지를 찾을 수 없어요' };
+    const [dx, dy] = r.offs ? r.offs[fi] : [0, 0];
+    const ff = folderOff(p, sid, dir, fi) || [0, 0];
+    return { p, st, sid, dir, fi, r, id, rec, x: p.x + dx + ff[0], y: p.y + dy + ff[1] };
+  }
+  function refCount(id) { let n = 0; for (const q of P.parts) forEachId(q, x => { if (x === id) n++; }); return n; }
+  async function openPixel(p, sid, dir, fi) {
+    const c = pixCell(p, sid, dir, fi);
+    if (c.err) { toast(c.err, 4000); return; }
+    const im = getImg(c.id) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = c.rec.data; });
+    if (!im) { toast('이미지를 불러오지 못했어요'); return; }
+    Object.assign(PX, { cell: c, undo: [], redo: [], dirty: false, open: true });
+    const w = im.naturalWidth, h = im.naturalHeight;
+    PX.work = document.createElement('canvas'); PX.work.width = w; PX.work.height = h;
+    PX.wctx = PX.work.getContext('2d', { willReadFrequently: true });
+    PX.wctx.drawImage(im, 0, 0);
+    PX.img = PX.wctx.getImageData(0, 0, w, h);
+    // 다른 레이어 합성 (같은 애니·방향·프레임)
+    const others = new Set(P.parts.filter(q => q !== p).map(q => q.id));
+    PX.others = compose(sid, dir, fi, document.createElement('canvas'), others);
+    // 보이는 영역 = 캔버스 ∪ 이미지
+    const x0 = Math.min(0, c.x), y0 = Math.min(0, c.y);
+    PX.view = { x0, y0, w: Math.max(P.canvas.w, c.x + w) - x0, h: Math.max(P.canvas.h, c.y + h) - y0 };
+    const shared = refCount(c.id) > 1 || (c.r.ids.indexOf(c.id) !== fi) || isBaseLinked(c);
+    $('#pxInfo').textContent = `${p.name} · ${c.st.name} · ${DIR_LABEL[dir]} ${fi + 1}번 프레임 · ${w}×${h}px` + (shared ? ' · 다른 칸과 같이 쓰는 그림이라, 적용하면 이 칸만 새 그림으로 바뀌어요' : '');
+    pixDlg.showModal();
+    pxFit();
+    pxPalettes();
+    pxSyncTools();
+  }
+  const isBaseLinked = c => { const b = baseOf(c.p, c.dir); return !!(b && b.id === c.id); };
+  function pxFit() {
+    const sw = pxStage.clientWidth - 40, sh = pxStage.clientHeight - 40;
+    PX.zoom = clamp(Math.floor(Math.min(sw / PX.view.w, sh / PX.view.h)), 1, 48);
+    pxRender();
+  }
+  function pxSetZoom(z) { PX.zoom = clamp(Math.round(z), 1, 48); pxRender(); }
+  function pxRender() {
+    if (!PX.open) return;
+    const { x0, y0, w, h } = PX.view, z = PX.zoom, c = PX.cell;
+    if (pxCanvas.width !== w * z || pxCanvas.height !== h * z) { pxCanvas.width = w * z; pxCanvas.height = h * z; }
+    $('#pxZoomVal').textContent = z + '×';
+    const g = pxCanvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    // 체크 배경 (캔버스 픽셀 단위)
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { g.fillStyle = (x + y) % 2 ? '#e3e9f3' : '#f6f8fc'; g.fillRect(x * z, y * z, z, z); }
+    if ($('#pxOthers').checked) { g.globalAlpha = 0.35; g.drawImage(PX.others, -x0 * z, -y0 * z, PX.others.width * z, PX.others.height * z); g.globalAlpha = 1; }
+    PX.wctx.putImageData(PX.img, 0, 0);
+    g.drawImage(PX.work, (c.x - x0) * z, (c.y - y0) * z, PX.work.width * z, PX.work.height * z);
+    if ($('#pxGrid').checked && z >= 6) {
+      g.strokeStyle = 'rgba(40,60,100,.12)'; g.lineWidth = 1; g.beginPath();
+      for (let x = 0; x <= w; x++) { g.moveTo(x * z + .5, 0); g.lineTo(x * z + .5, h * z); }
+      for (let y = 0; y <= h; y++) { g.moveTo(0, y * z + .5); g.lineTo(w * z, y * z + .5); }
+      g.stroke();
+    }
+    // 캔버스 테두리(파랑) · 이미지 테두리(주황 점선)
+    g.lineWidth = 1;
+    g.strokeStyle = 'rgba(47,111,237,.7)'; g.strokeRect(-x0 * z + .5, -y0 * z + .5, P.canvas.w * z - 1, P.canvas.h * z - 1);
+    g.setLineDash([4, 3]); g.strokeStyle = 'rgba(240,140,40,.9)';
+    g.strokeRect((c.x - x0) * z + .5, (c.y - y0) * z + .5, PX.work.width * z - 1, PX.work.height * z - 1); g.setLineDash([]);
+    // 브러쉬 미리보기
+    if (PX.hover && (PX.tool === 'brush' || PX.tool === 'eraser')) {
+      const s = PX.size, o = Math.floor((s - 1) / 2);
+      g.strokeStyle = PX.tool === 'eraser' ? '#d23a3a' : '#2f6fed';
+      g.strokeRect((PX.hover[0] - o + c.x - x0) * z + .5, (PX.hover[1] - o + c.y - y0) * z + .5, s * z - 1, s * z - 1);
+    }
+  }
+  // 마우스 → 이미지 픽셀 좌표
+  function pxAt(e) {
+    const r = pxCanvas.getBoundingClientRect(), z = PX.zoom;
+    const cx = Math.floor((e.clientX - r.left) / z) + PX.view.x0, cy = Math.floor((e.clientY - r.top) / z) + PX.view.y0;
+    return [cx - PX.cell.x, cy - PX.cell.y, cx, cy];
+  }
+  function pxPut(x, y, col) {
+    const { width: w, height: h, data } = PX.img;
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const k = (y * w + x) * 4;
+    data[k] = col[0]; data[k + 1] = col[1]; data[k + 2] = col[2]; data[k + 3] = col[3];
+  }
+  function pxDab(x, y, erase) {
+    const s = PX.size, o = Math.floor((s - 1) / 2), col = erase ? [0, 0, 0, 0] : PX.color;
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) pxPut(x - o + i, y - o + j, col);
+  }
+  function pxLine(a, b, erase) {
+    let [x0, y0] = a; const [x1, y1] = b;
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (;;) {
+      pxDab(x0, y0, erase);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+  function pxFill(x, y) {
+    const { width: w, height: h, data } = PX.img;
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    const k0 = (y * w + x) * 4, t = [data[k0], data[k0 + 1], data[k0 + 2], data[k0 + 3]], c = PX.color;
+    const same = k => t[3] === 0 ? data[k + 3] === 0 : data[k] === t[0] && data[k + 1] === t[1] && data[k + 2] === t[2] && data[k + 3] === t[3];
+    if (t[3] && t.every((v, i) => v === c[i])) return false;
+    const seen = new Uint8Array(w * h), stack = [[x, y]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      if (a < 0 || b < 0 || a >= w || b >= h) continue;
+      const n = b * w + a;
+      if (seen[n] || !same(n * 4)) continue;
+      seen[n] = 1; pxPut(a, b, c);
+      stack.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]);
+    }
+    return true;
+  }
+  function pxPick(x, y, cx, cy) {
+    const { width: w, height: h, data } = PX.img;
+    if (x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3]) { const k = (y * w + x) * 4; return [data[k], data[k + 1], data[k + 2], 255]; }
+    if ($('#pxOthers').checked && cx >= 0 && cy >= 0 && cx < PX.others.width && cy < PX.others.height) {
+      const d = PX.others.getContext('2d').getImageData(cx, cy, 1, 1).data;
+      if (d[3]) return [d[0], d[1], d[2], 255];
+    }
+    return null;
+  }
+  const pxSnap = () => { PX.undo.push(new ImageData(new Uint8ClampedArray(PX.img.data), PX.img.width, PX.img.height)); if (PX.undo.length > 100) PX.undo.shift(); PX.redo = []; };
+  function pxUndo(redo) {
+    const from = redo ? PX.redo : PX.undo, to = redo ? PX.undo : PX.redo;
+    if (!from.length) return;
+    to.push(PX.img); PX.img = from.pop(); PX.dirty = true; pxRender(); pxPalettes();
+  }
+  function pxSetColor(c, keepRecent) {
+    PX.color = c;
+    const hx = rgba2hex(c);
+    $('#pxColor').value = hx; $('#pxHex').value = hx; $('#pxCur').style.background = hx;
+    if (!keepRecent) { PX.recent = [hx, ...PX.recent.filter(x => x !== hx)].slice(0, 12); }
+    pxPalettes();
+  }
+  function pxSetTool(t) { PX.tool = t; pxSyncTools(); pxRender(); }
+  function pxSyncTools() {
+    pixDlg.querySelectorAll('[data-tool]').forEach(b => { b.classList.toggle('on', b.dataset.tool === PX.tool); b.setAttribute('aria-pressed', b.dataset.tool === PX.tool); });
+    $('#pxSize').value = PX.size; $('#pxSizeVal').textContent = PX.size;
+    $('#pxCur').style.background = rgba2hex(PX.color);
+    $('#pxUndo').disabled = !PX.undo.length; $('#pxRedo').disabled = !PX.redo.length;
+  }
+  function pxSetSize(n) { PX.size = clamp(n, 1, 16); pxSyncTools(); pxRender(); }
+  function pxImageColors() {
+    const d = PX.img.data, m = new Map();
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const h = rgba2hex([d[i], d[i + 1], d[i + 2]]); m.set(h, (m.get(h) || 0) + 1); }
+    const lum = h => { const c = hex2rgba(h); return c[0] * .3 + c[1] * .59 + c[2] * .11; };
+    return [...m.keys()].sort((a, b) => lum(a) - lum(b)).slice(0, 64);
+  }
+  function pxPalettes() {
+    const cur = rgba2hex(PX.color);
+    const sw = (list, mine) => list.length ? list.map(h => `<button type="button" style="background:${h}" data-col="${h}"${mine ? ' data-mine="1"' : ''} class="${h === cur ? 'on' : ''}" title="${h}${mine ? ' · 우클릭으로 지우기' : ''}" aria-label="색 ${h}"></button>`).join('') : '<em>없음</em>';
+    $('#pxRecent').innerHTML = sw(PX.recent);
+    $('#pxImgPal').innerHTML = sw(pxImageColors());
+    $('#pxMyPal').innerHTML = sw(P.settings.palette || [], true);
+    $('#pxDefPal').innerHTML = sw(DEF_PAL);
+    pxSyncTools();
+  }
+  // 캔버스 조작
+  let pxDraw = null, pxPan = null, spaceDown = false;
+  pxCanvas.addEventListener('contextmenu', e => e.preventDefault());
+  pxCanvas.addEventListener('pointerdown', e => {
+    if (!PX.open) return;
+    e.preventDefault();
+    pxStage.focus({ preventScroll: true }); // 색 코드 칸 등에 있던 포커스를 빼서 단축키가 먹게
+    pxCanvas.setPointerCapture(e.pointerId);
+    if (spaceDown || e.button === 1) { pxPan = { x: e.clientX, y: e.clientY, l: pxStage.scrollLeft, t: pxStage.scrollTop }; return; }
+    const [x, y, cx, cy] = pxAt(e);
+    const tool = e.altKey ? 'picker' : e.button === 2 ? 'eraser' : PX.tool;
+    if (tool === 'picker') { const c = pxPick(x, y, cx, cy); if (c) pxSetColor(c); else toast('투명한 곳이에요'); return; }
+    if (tool === 'fill') { pxSnap(); if (pxFill(x, y)) { PX.dirty = true; pxRender(); pxPalettes(); } else PX.undo.pop(); return; }
+    pxSnap();
+    pxDraw = { last: [x, y], erase: tool === 'eraser' };
+    pxDab(x, y, pxDraw.erase); PX.dirty = true; pxRender();
+  });
+  pxCanvas.addEventListener('pointermove', e => {
+    if (!PX.open) return;
+    if (pxPan) { pxStage.scrollLeft = pxPan.l - (e.clientX - pxPan.x); pxStage.scrollTop = pxPan.t - (e.clientY - pxPan.y); return; }
+    const [x, y] = pxAt(e);
+    PX.hover = [x, y];
+    const { width: w, height: h } = PX.img;
+    $('#pxPos').textContent = x >= 0 && y >= 0 && x < w && y < h ? `x ${x}, y ${y}` : '이미지 밖';
+    if (pxDraw) { pxLine(pxDraw.last, [x, y], pxDraw.erase); pxDraw.last = [x, y]; }
+    pxRender();
+  });
+  const pxUp = () => { if (pxDraw) { pxDraw = null; pxPalettes(); if (PX.tool === 'brush') pxSetColor(PX.color); } pxPan = null; };
+  pxCanvas.addEventListener('pointerup', pxUp);
+  pxCanvas.addEventListener('pointercancel', pxUp);
+  pxCanvas.addEventListener('pointerleave', () => { PX.hover = null; pxRender(); });
+  pxStage.addEventListener('wheel', e => { if (!PX.open) return; e.preventDefault(); pxSetZoom(PX.zoom + (e.deltaY < 0 ? 1 : -1) * Math.max(1, Math.round(PX.zoom / 6))); }, { passive: false });
+  pixDlg.addEventListener('keydown', e => {
+    // 사이트 전체 단축키(되돌리기 등)로 새지 않게
+    e.stopPropagation();
+    if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); pxUndo(false); return; }
+    if (mod && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) { e.preventDefault(); pxUndo(true); return; }
+    if (mod) return;
+    if (e.key === 'Escape') { e.preventDefault(); pxClose(); return; }
+    if (e.code === 'Space') { e.preventDefault(); spaceDown = true; pxStage.classList.add('panning'); return; }
+    const t = { KeyB: 'brush', KeyE: 'eraser', KeyI: 'picker', KeyG: 'fill' }[e.code];
+    if (t) { pxSetTool(t); return; }
+    if (e.key === '[') pxSetSize(PX.size - 1);
+    if (e.key === ']') pxSetSize(PX.size + 1);
+    if (e.key === '+' || e.key === '=') pxSetZoom(PX.zoom + 1);
+    if (e.key === '-') pxSetZoom(PX.zoom - 1);
+  });
+  pixDlg.addEventListener('keyup', e => { if (e.code === 'Space') { spaceDown = false; pxStage.classList.remove('panning'); } });
+  pixDlg.addEventListener('cancel', e => { e.preventDefault(); pxClose(); });
+  pixDlg.addEventListener('click', e => {
+    const tb = e.target.closest('[data-tool]'); if (tb) { pxSetTool(tb.dataset.tool); return; }
+    const sw = e.target.closest('[data-col]'); if (sw) { pxSetColor(hex2rgba(sw.dataset.col)); if (PX.tool === 'eraser' || PX.tool === 'picker') pxSetTool('brush'); }
+  });
+  pixDlg.addEventListener('contextmenu', e => {
+    const sw = e.target.closest('[data-mine]');
+    if (!sw) return;
+    e.preventDefault();
+    P.settings.palette = (P.settings.palette || []).filter(h => h !== sw.dataset.col);
+    scheduleSave(); pxPalettes();
+  });
+  $('#pxPalAdd').addEventListener('click', () => {
+    const h = rgba2hex(PX.color);
+    P.settings.palette = [...(P.settings.palette || []).filter(x => x !== h), h].slice(-64);
+    scheduleSave(); pxPalettes();
+  });
+  $('#pxColor').addEventListener('input', e => { pxSetColor(hex2rgba(e.target.value)); if (PX.tool !== 'brush' && PX.tool !== 'fill') pxSetTool('brush'); });
+  $('#pxHex').addEventListener('change', e => { const c = hex2rgba(e.target.value.trim()); if (c) pxSetColor(c); else e.target.value = rgba2hex(PX.color); });
+  $('#pxHex').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.dispatchEvent(new Event('change')); pxStage.focus({ preventScroll: true }); } });
+  $('#pxSize').addEventListener('input', e => pxSetSize(+e.target.value));
+  $('#pxSizeDown').addEventListener('click', () => pxSetSize(PX.size - 1));
+  $('#pxSizeUp').addEventListener('click', () => pxSetSize(PX.size + 1));
+  $('#pxZoomIn').addEventListener('click', () => pxSetZoom(PX.zoom + Math.max(1, Math.round(PX.zoom / 4))));
+  $('#pxZoomOut').addEventListener('click', () => pxSetZoom(PX.zoom - Math.max(1, Math.round(PX.zoom / 4))));
+  $('#pxFit').addEventListener('click', pxFit);
+  $('#pxOthers').addEventListener('change', pxRender);
+  $('#pxGrid').addEventListener('change', pxRender);
+  $('#pxUndo').addEventListener('click', () => pxUndo(false));
+  $('#pxRedo').addEventListener('click', () => pxUndo(true));
+  $('#pxClose').addEventListener('click', () => pxClose());
+  $('#pxCancel').addEventListener('click', () => pxClose());
+  $('#pxApply').addEventListener('click', () => pxApply());
+  $('#pxDownload').addEventListener('click', () => {
+    PX.wctx.putImageData(PX.img, 0, 0);
+    const name = pxFileName();
+    PX.work.toBlob(b => { download(b, name); toast(`'${name}'(으)로 내려받았어요. 원본 폴더에 덮어쓰면 PC 파일도 바뀌어요`, 4500); }, 'image/png');
+  });
+  function pxClose(force) {
+    if (!force && PX.dirty && !confirm('그린 내용을 적용하지 않고 닫을까요?')) return;
+    PX.open = false; pxDraw = null; spaceDown = false;
+    pixDlg.close();
+  }
+  /** 저장될 파일 이름: 이 칸에서만 쓰던 그림이면 원래 이름, 다른 칸과 같이 쓰던 그림이면 양식 이름(파츠_방향_모양_애니_번호) */
+  function pxFileName() {
+    const c = PX.cell;
+    const own = !isBaseLinked(c) && refCount(c.id) === 1 && c.r.ids.indexOf(c.id) === c.fi && !(c.r.via === 'motion' && !(c.r.ov && c.r.ov[c.fi]));
+    if (own) return c.rec.name;
+    return `${c.p.name}_${DIR_TO_KO[c.dir]}_${activeV(c.p).num}_${c.st.name}_${c.fi + 1}.png`;
+  }
+  async function pxApply() {
+    if (!PX.dirty) { pxClose(true); return; }
+    const c = PX.cell, p = c.p, v = activeV(p), { sid, dir, fi } = c;
+    PX.wctx.putImageData(PX.img, 0, 0);
+    const data = PX.work.toDataURL('image/png');
+    const im = new Image(); im.src = data;
+    try { await im.decode(); } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
+    const name = pxFileName();
+    const rec = { id: 'img_' + uid(), name, orig: name, data, w: im.naturalWidth, h: im.naturalHeight, hash: pixelHash(im) };
+    imgCache.set(rec.id, im);
+    mutate(() => {
+      registerImages([rec]);
+      if (c.r.via === 'motion') { setOver(v, sid, dir, fi, rec.id); return; }
+      const arr = sector(p, sid, dir);
+      const k0 = arr.length ? (baseFirst(p, sid, dir, arr) ? 1 : 0) : 0;
+      if (!arr.length) arr.push(rec.id);               // 기본 이미지만 보이던 칸 → 이 애니 전용 1번
+      else if (fi < k0) arr.unshift(rec.id);           // 자동으로 붙은 1번(기본) → 이 애니 전용 1번
+      else arr[fi - k0] = rec.id;
+      // 1번 자리에 기본 이미지가 다시 붙지 않게
+      if (fi === 0 && baseFirst(p, sid, dir, arr)) setNoBase(v, sid, dir, true);
+    });
+    PX.dirty = false;
+    pxClose(true);
+    toast(`${DIR_LABEL[dir]} ${fi + 1}번 프레임에 그린 내용을 적용했어요 ('${c.st.name}'에서만 바뀌어요 · Ctrl+Z로 되돌리기)`, 4500);
+  }
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
   const modeBar = $('.mode-bar');
