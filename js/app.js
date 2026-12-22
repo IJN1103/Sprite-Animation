@@ -2065,6 +2065,56 @@
     toast(`${DIR_LABEL[dir]} ${i + 1}번 프레임을 '${recs[0].name}'(으)로 교체했어요`);
   }
 
+  // 우클릭 = 같은 칸(섹션)에 바로 뒤로 복사 (미리보기·애니메이션 공통)
+  editor.addEventListener('contextmenu', e => {
+    const p = selPart();
+    const th = e.target.closest('.thumb, .mslot');
+    if (!p || !th) return;
+    e.preventDefault();
+    const sec = th.closest('.sector');
+    const v = activeV(p);
+    if (th.classList.contains('mslot')) {
+      // 움직임 템플릿 칸: 이 프레임 그림을 다음 칸에 교체 그림으로 복사
+      const sid = edSid(), dir = th.dataset.dir || sec.dataset.dir, i = +th.dataset.i;
+      const r = partFrames(p, sid, dir);
+      if (i + 1 >= r.ids.length) { toast('마지막 칸이라 뒤에 복사할 칸이 없어요 (템플릿 프레임 수를 늘려 주세요)'); return; }
+      if (r.fl && r.fl[i]) { toast('반대쪽을 반전해 쓰는 칸이라 복사할 수 없어요'); return; }
+      mutate(() => { setOver(v, sid, dir, i + 1, r.ids[i]); });
+      toast(`${DIR_LABEL[dir]} ${i + 1}번 그림을 ${i + 2}번 칸에 복사했어요 (Ctrl+Z로 되돌리기)`);
+      return;
+    }
+    const fr = th.closest('.frames');
+    if (!fr && !th.classList.contains('bfirst')) return;
+    const dir = (fr && fr.dataset.dir) || sec.dataset.dir;
+    const sid = (fr && fr.dataset.sid) || edSid();
+    let id, at, o = null;
+    mutate(() => {
+      const arr = sector(p, sid, dir);
+      const k0 = baseFirst(p, sid, dir, arr) ? 1 : 0;
+      if (th.classList.contains('bfirst')) {
+        // 자동으로 붙은 1번(기본 이미지)을 복사 → 직접 넣은 프레임 맨 앞(2번)에
+        const b = baseOf(p, dir);
+        id = b && !b.flip ? b.id : null; at = 0; // 반대쪽 반전 그림은 그대로 복사하면 방향이 틀어져서 제외
+        o = foOf(v, sid, dir)[0] || null;
+      } else {
+        const i = +th.dataset.i;
+        id = arr[i]; at = i + 1;
+        o = foOf(v, sid, dir)[i + k0] || null;
+      }
+      if (!id) return;
+      // 1번(자동 기본)을 복사할 때는 1번도 직접 넣은 프레임으로 고정해야 복사본이 사라지지 않음
+      if (th.classList.contains('bfirst') && k0) arr.splice(0, 0, id, id);
+      else arr.splice(at, 0, id);
+      foShift(v, sid, dir, at + k0, 1);
+      if (o) setFo(v, sid, dir, at + k0, o);
+    });
+    if (!id) { toast('반대쪽을 반전해 쓰는 그림이라 복사할 수 없어요'); return; }
+    const still = isStill(sid);
+    toast(still
+      ? `${DIR_LABEL[dir]} 기본 이미지를 복사했어요. 기본(정지)은 맨 앞 1장만 최종본에 쓰여요 (Ctrl+Z로 되돌리기)`
+      : `${DIR_LABEL[dir]} 프레임을 바로 뒤에 복사했어요 (Ctrl+Z로 되돌리기)`, 3500);
+  });
+
   // 프레임 드래그(순서 변경·칸 이동) + 파일 드롭
   let dragFrame = null;
   const isFileDrag = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
