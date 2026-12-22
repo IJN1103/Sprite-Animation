@@ -491,3 +491,5 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .ctx-menu small{color:var(--muted)}
 .part-item.flash{animation:flashPart 1.2s ease}
 @keyframes flashPart{0%,40%{box-shadow:0 0 0 3px rgba(47,111,237,.45)}100%{box-shadow:none}}
+.folder-name .folder-peek{display:block;font-size:11px;font-weight:normal;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-item.selected .folder-name .folder-peek{color:rgba(255,255,255,.85)}

@@ -1148,8 +1148,8 @@
       if (it.type === 'part') return partLi(it.p, up, down, false);
       const f = it.f, open = f.open !== false, sel = ui.folderId === f.id;
       return `<li class="folder-item${sel ? ' selected' : ''}${f.visible === false ? ' hidden-part' : ''}" data-fid="${f.id}" tabindex="0" aria-selected="${sel}" aria-expanded="${open}" title="클릭해서 폴더 선택 · 레이어를 여기로 끌어다 놓으면 폴더에 들어가요">
-          <button data-act="fold" class="caret" aria-label="${open ? '접기' : '펼치기'}">${open ? '▾' : '▸'}</button>
-          <span class="ficon" aria-hidden="true">📁</span><span class="folder-name">${esc(f.name)}</span>
+          <button data-act="fold" class="caret" title="${open ? '접기' : '펼치기'}" aria-label="${open ? '접기' : '펼치기'}">${open ? '▾' : '▸'}</button>
+          <span class="ficon" aria-hidden="true">${open ? '📂' : '📁'}</span><span class="folder-name">${esc(f.name)}${!open && it.parts.length ? `<small class="folder-peek" title="접혀 있어요 — 누르면 펼쳐져요">${it.parts.map(p => esc(p.name)).join(', ')}</small>` : ''}</span>
           <span class="part-count" title="안에 있는 레이어 수">${it.parts.length}</span>
           <button data-act="fvis" title="${f.visible === false ? '폴더 보이기' : '폴더 숨기기'}" aria-label="${f.visible === false ? '폴더 보이기' : '폴더 숨기기'}">${f.visible === false ? ICON.eyeOff : ICON.eye}</button>
           <button data-act="fup" title="폴더를 앞으로" aria-label="폴더를 앞으로" ${up ? '' : 'disabled'}>${ICON.up}</button>
@@ -1302,7 +1302,9 @@
       if (act === 'fold') { f.open = f.open === false; renderParts(); scheduleSave(); return; }
       if (act === 'fvis') { mutate(() => { f.visible = f.visible === false; }); return; }
       if (act === 'fup' || act === 'fdown') { mutate(() => moveLayer('folder', f.id, act === 'fup' ? -1 : 1), { editor: false }); return; }
-      if (ui.folderId !== f.id) selectFolder(f.id);
+      // 접힌 폴더를 누르면 펼쳐서 안의 레이어가 보이게
+      if (f.open === false) { f.open = true; scheduleSave(); }
+      if (ui.folderId !== f.id) selectFolder(f.id); else renderParts();
       return;
     }
     const li = e.target.closest('.part-item');
