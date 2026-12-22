@@ -3555,7 +3555,9 @@
           removeAltGroup(v, s2.id, a.g, cur ? here : null);
           if (!cur && !a.anims.has(s2.id)) continue;
           const entry = altList.find(x => x.g === a.g);
-          for (const { d, k } of cells) setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k), { ...entry }]);
+          // 그 칸에 따로 만들어 둔 같은 조건의 버전이 있으면 이걸로 바꿈 (앞에 있는 버전이 먼저 쓰여서, 남겨 두면 새 설정이 안 보임)
+          const same = x => x.g !== entry.g && x.part === entry.part && (x.v || 0) === (entry.v || 0);
+          for (const { d, k } of cells) setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k).filter(x => !same(x)), { ...entry }]);
           if (!cur) report.push(`${s2.name} ${cells.length}칸`);
           else if (cells.length) report.push(`${s2.name}의 같은 그림 ${cells.length}칸`);
         }
