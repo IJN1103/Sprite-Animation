@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261223a">
+  <link rel="stylesheet" href="css/style.css?v=20261223b">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -256,7 +256,9 @@
           <span id="pxZoomVal">8×</span>
           <button type="button" class="sm" id="pxZoomIn" title="확대">+</button>
           <button type="button" class="sm" id="pxFit">화면에 맞춤</button>
-          <label class="check"><input type="checkbox" id="pxOthers" checked> 다른 레이어 흐리게 보기</label>
+          <span class="seg" id="pxOthers" role="group" aria-label="다른 레이어 보기" title="다른 레이어 보기 (O 키로 바꾸기)">
+            <span class="seg-lbl">다른 레이어</span><button type="button" data-om="off">끄기</button><button type="button" data-om="dim">흐리게</button><button type="button" data-om="full">그대로</button>
+          </span>
           <label class="check"><input type="checkbox" id="pxGrid" checked> 격자</label>
           <span id="pxPos" class="muted"></span>
         </div>
@@ -274,7 +276,7 @@
         <h4>내 팔레트 <button type="button" class="sm" id="pxPalAdd" title="지금 색을 내 팔레트에 추가">+ 지금 색</button></h4>
         <div class="pix-pal" id="pxMyPal"></div>
         <h4>기본 팔레트</h4><div class="pix-pal" id="pxDefPal"></div>
-        <p class="muted pix-help">칸을 누르면 색 선택 · 내 팔레트 칸은 우클릭으로 지워요.<br><kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> 되돌리기 · 마우스 휠 확대 · <kbd>Space</kbd>+드래그 이동</p>
+        <p class="muted pix-help">칸을 누르면 색 선택 · 내 팔레트 칸은 우클릭으로 지워요.<br><kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> 되돌리기 · 마우스 휠 확대 · <kbd>Space</kbd>+드래그 이동 · <kbd>O</kbd> 다른 레이어 보기 바꾸기</p>
       </div>
     </div>
     <div class="pix-foot">
@@ -338,7 +340,7 @@
           <li><b>모양별 숨김 규칙</b> — 파츠 편집의 <b>「모양 N일 때 숨길 파츠」</b>에서 고르면, 그 모양이 쓰이는 동안 다른 파츠(또는 그 파츠의 특정 모양)가 최종본·조작 테스트·내보내기에서 빠져요.
             예: 눈매 모양 2 → 눈동자 1 숨김. 숨겨진 파츠는 목록에 <b>숨김</b> 표시가 떠요.</li>
           <li><b>도트 편집</b> — 애니메이션 탭에서 프레임 칸을 <b>더블클릭</b>하거나, 칸을 고르고 위치 창의 <b>✏️ 도트 편집</b>을 누르면 그림판이 열려요.
-            브러쉬(<kbd>B</kbd>)·지우개(<kbd>E</kbd>, 우클릭)·스포이드(<kbd>I</kbd>, <kbd>Alt</kbd>+클릭)·채우기(<kbd>G</kbd>), 크기 <kbd>[</kbd> <kbd>]</kbd>, 색 팔레트(최근 색·이 이미지 색·내 팔레트·기본 팔레트)가 있어요. 다른 레이어는 흐리게 보여요.
+            브러쉬(<kbd>B</kbd>)·지우개(<kbd>E</kbd>, 우클릭)·스포이드(<kbd>I</kbd>, <kbd>Alt</kbd>+클릭)·채우기(<kbd>G</kbd>), 크기 <kbd>[</kbd> <kbd>]</kbd>, 색 팔레트(최근 색·이 이미지 색·내 팔레트·기본 팔레트)가 있어요. 다른 레이어는 위쪽 <b>다른 레이어: 끄기 / 흐리게 / 그대로(100%)</b>로 보는 방법을 바꿀 수 있어요(<kbd>O</kbd> 키). '그대로'는 실제 겹침 순서대로 앞 레이어가 위에 보여요.
             <b>적용</b>하면 그 애니메이션의 그 칸에만 반영돼요(다른 애니·기본 이미지는 그대로). <b>PNG 다운로드</b>로 같은 이름 파일을 받아 원본 폴더에 덮어쓰면 PC 파일도 바뀌어요.</li>
           <li><b>조건부 버전 (2버전)</b> — 도트 편집 창 위쪽의 <b>+ 버전 추가</b>를 누르면 지금 그림이 복사된 2버전이 생겨요. 조건(함께 쓰이는 파츠 · 모든 모양/특정 모양)을 고르고 그리면,
             그 파츠가 최종본에 보일 때만 <b>그 칸</b>이 2버전으로 바뀌어요. 예: 앞머리 우측 기본 이미지의 2버전 = 뒷머리와 함께일 때.
@@ -414,10 +416,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261223a"></script>
-  <script src="js/zip.js?v=20261223a"></script>
-  <script src="js/store.js?v=20261223a"></script>
-  <script src="js/sample.js?v=20261223a"></script>
-  <script src="js/app.js?v=20261223a"></script>
+  <script src="js/gif.js?v=20261223b"></script>
+  <script src="js/zip.js?v=20261223b"></script>
+  <script src="js/store.js?v=20261223b"></script>
+  <script src="js/sample.js?v=20261223b"></script>
+  <script src="js/app.js?v=20261223b"></script>
 </body>
 </html>

@@ -3164,8 +3164,12 @@
     PX.altsChanged = false;
     pxUseVer(0, true);
     // 다른 레이어 합성 (같은 애니·방향·프레임)
-    const others = new Set(P.parts.filter(q => q !== p).map(q => q.id));
-    PX.others = compose(sid, dir, fi, document.createElement('canvas'), others);
+    // 다른 레이어 합성 (같은 애니·방향·프레임): 이 파츠보다 뒤 / 앞을 따로 → '그대로' 보기에서 실제 겹침 순서대로
+    const order = layerOrder(dir), me = order.indexOf(p);
+    const front = new Set(order.slice(0, me).map(q => q.id)), back = new Set(order.slice(me + 1).map(q => q.id));
+    PX.back = compose(sid, dir, fi, document.createElement('canvas'), back);
+    PX.front = compose(sid, dir, fi, document.createElement('canvas'), front);
+    pxOthersUI();
     // 보이는 영역 = 캔버스 ∪ 이미지
     const x0 = Math.min(0, c.x), y0 = Math.min(0, c.y);
     PX.view = { x0, y0, w: Math.max(P.canvas.w, c.x + w) - x0, h: Math.max(P.canvas.h, c.y + h) - y0 };
@@ -3245,10 +3249,14 @@
     g.imageSmoothingEnabled = false;
     // 체크 배경 (캔버스 픽셀 단위)
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { g.fillStyle = (x + y) % 2 ? '#e3e9f3' : '#f6f8fc'; g.fillRect(x * z, y * z, z, z); }
-    if ($('#pxOthers').checked) { g.globalAlpha = 0.35; g.drawImage(PX.others, -x0 * z, -y0 * z, PX.others.width * z, PX.others.height * z); g.globalAlpha = 1; }
+    const om = pxOthersMode();
+    const lay = cv => g.drawImage(cv, -x0 * z, -y0 * z, cv.width * z, cv.height * z);
+    if (om === 'dim') { g.globalAlpha = 0.35; lay(PX.back); lay(PX.front); g.globalAlpha = 1; }
+    if (om === 'full') lay(PX.back);
     if (PX.vers) PX.vers[PX.cur].img = PX.img;
     PX.wctx.putImageData(PX.img, 0, 0);
     g.drawImage(PX.work, (c.x - x0) * z, (c.y - y0) * z, PX.work.width * z, PX.work.height * z);
+    if (om === 'full') lay(PX.front);
     if ($('#pxGrid').checked && z >= 6) {
       g.strokeStyle = 'rgba(40,60,100,.12)'; g.lineWidth = 1; g.beginPath();
       for (let x = 0; x <= w; x++) { g.moveTo(x * z + .5, 0); g.lineTo(x * z + .5, h * z); }
@@ -3314,13 +3322,17 @@
   }
   function pxPick(x, y, cx, cy) {
     const { width: w, height: h, data } = PX.img;
+    const om = pxOthersMode();
+    const at = cv => { if (cx < 0 || cy < 0 || cx >= cv.width || cy >= cv.height) return null; const d = cv.getContext('2d').getImageData(cx, cy, 1, 1).data; return d[3] ? [d[0], d[1], d[2], 255] : null; };
+    // 보이는 그대로: 앞 레이어(그대로 보기일 때) → 이 그림 → 뒤 레이어
+    if (om === 'full') { const f = at(PX.front); if (f) return f; }
     if (x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3]) { const k = (y * w + x) * 4; return [data[k], data[k + 1], data[k + 2], 255]; }
-    if ($('#pxOthers').checked && cx >= 0 && cy >= 0 && cx < PX.others.width && cy < PX.others.height) {
-      const d = PX.others.getContext('2d').getImageData(cx, cy, 1, 1).data;
-      if (d[3]) return [d[0], d[1], d[2], 255];
-    }
+    if (om !== 'off') return (om === 'dim' && at(PX.front)) || at(PX.back);
     return null;
   }
+  // 다른 레이어 보기: off(끄기) / dim(흐리게) / full(그대로 100%)
+  const pxOthersMode = () => ['off', 'dim', 'full'].includes(P.settings.pxOthers) ? P.settings.pxOthers : 'dim';
+  function pxOthersUI() { pixDlg.querySelectorAll('[data-om]').forEach(b => { const on = b.dataset.om === pxOthersMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); }
   const pxSnap = () => { PX.undo.push(new ImageData(new Uint8ClampedArray(PX.img.data), PX.img.width, PX.img.height)); if (PX.undo.length > 100) PX.undo.shift(); PX.redo.length = 0; };
   // 그린 칸 표시 (버전마다)
   function pxMark() { PX.dirty = true; const ver = PX.vers && PX.vers[PX.cur]; if (ver) { ver.dirty = true; ver.img = PX.img; } }
@@ -3405,6 +3417,7 @@
     if (t) { pxSetTool(t); return; }
     if (e.key === '[') pxSetSize(PX.size - 1);
     if (e.key === ']') pxSetSize(PX.size + 1);
+    if (e.code === 'KeyO') { const m = ['off', 'dim', 'full'], n = m[(m.indexOf(pxOthersMode()) + 1) % 3]; P.settings.pxOthers = n; scheduleSave(); pxOthersUI(); pxRender(); toast(`다른 레이어: ${{ off: '끄기', dim: '흐리게', full: '그대로(100%)' }[n]}`, 1500); return; }
     if (e.key === '+' || e.key === '=') pxSetZoom(PX.zoom + 1);
     if (e.key === '-') pxSetZoom(PX.zoom - 1);
   });
@@ -3435,7 +3448,12 @@
   $('#pxZoomIn').addEventListener('click', () => pxSetZoom(PX.zoom + Math.max(1, Math.round(PX.zoom / 4))));
   $('#pxZoomOut').addEventListener('click', () => pxSetZoom(PX.zoom - Math.max(1, Math.round(PX.zoom / 4))));
   $('#pxFit').addEventListener('click', pxFit);
-  $('#pxOthers').addEventListener('change', pxRender);
+  $('#pxOthers').addEventListener('click', e => {
+    const b = e.target.closest('[data-om]');
+    if (!b) return;
+    P.settings.pxOthers = b.dataset.om; scheduleSave();
+    pxOthersUI(); pxRender();
+  });
   $('#pxGrid').addEventListener('change', pxRender);
   $('#pxUndo').addEventListener('click', () => pxUndo(false));
   $('#pxRedo').addEventListener('click', () => pxUndo(true));

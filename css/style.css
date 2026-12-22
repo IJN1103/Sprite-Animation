@@ -536,3 +536,7 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .pix-tabs [data-ver] small{opacity:.8}
 .pix-cond{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--primary-50);border-radius:8px;padding:6px 8px}
 .alt-tag{position:absolute;right:2px;top:2px;font-size:9px;line-height:1;padding:2px 3px;border-radius:4px;background:#7a4ac8;color:#fff;pointer-events:none}
+.seg{display:inline-flex;align-items:center;border:1px solid var(--border-strong);border-radius:8px;overflow:hidden}
+.seg .seg-lbl{padding:0 8px;color:var(--muted);font-size:12px}
+.seg button{border:none;border-left:1px solid var(--border);border-radius:0;padding:4px 10px;font-size:12px;background:#fff}
+.seg button.on{background:var(--primary);color:#fff}
