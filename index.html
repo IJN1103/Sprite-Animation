@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261223d">
+  <link rel="stylesheet" href="css/style.css?v=20261223e">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -39,7 +39,7 @@
 
   <div class="mode-bar" role="tablist" aria-label="작업 화면">
     <button role="tab" data-mode="preview" aria-selected="true"><b>미리보기</b><small>파츠 넣기 · 최종본 · 조작 테스트</small></button>
-    <button role="tab" data-mode="anim" aria-selected="false"><b>애니메이션</b><small>프레임 · 위치 · 폴더 움직임 · 템플릿</small></button>
+    <button role="tab" data-mode="anim" aria-selected="false"><b>애니메이션</b><small>프레임 · 위치 · 폴더 움직임 · 템플릿 · 조작 테스트</small></button>
   </div>
 
   <main id="main" class="layout">
@@ -138,7 +138,7 @@
         </div>
       </section>
 
-      <section class="card play-card preview-only" aria-labelledby="playTitle">
+      <section class="card play-card" aria-labelledby="playTitle">
         <div class="card-head wrap">
           <div>
             <h2 id="playTitle">조작 테스트</h2>
@@ -296,7 +296,7 @@
         <h3>두 개의 탭</h3>
         <ul>
           <li><b>미리보기</b> — 파츠 넣기(이미지·모양·숨김 규칙·위치), 최종본 4방향 확인, 조작 테스트.</li>
-          <li><b>애니메이션</b> — 애니메이션별 프레임 넣기·순서, 프레임마다 위치 조정, <b>폴더 단위 움직임</b>, 움직임 템플릿.</li>
+          <li><b>애니메이션</b> — 애니메이션별 프레임 넣기·순서, 프레임마다 위치 조정, <b>폴더 단위 움직임</b>, 움직임 템플릿, 조작 테스트(미리보기 탭과 같은 창).</li>
         </ul>
         <h3>폴더</h3>
         <ul>
@@ -416,10 +416,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261223d"></script>
-  <script src="js/zip.js?v=20261223d"></script>
-  <script src="js/store.js?v=20261223d"></script>
-  <script src="js/sample.js?v=20261223d"></script>
-  <script src="js/app.js?v=20261223d"></script>
+  <script src="js/gif.js?v=20261223e"></script>
+  <script src="js/zip.js?v=20261223e"></script>
+  <script src="js/store.js?v=20261223e"></script>
+  <script src="js/sample.js?v=20261223e"></script>
+  <script src="js/app.js?v=20261223e"></script>
 </body>
 </html>
