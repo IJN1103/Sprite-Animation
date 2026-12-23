@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261223e">
+  <link rel="stylesheet" href="css/style.css?v=20261223f">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -169,6 +169,19 @@
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div><b>이미지를 놓으면</b><span id="dropText">선택한 파츠에 파일 이름으로 자동 분류해 넣어요</span></div>
   </div>
+
+  <dialog id="orDlg" class="dlg od-dlg" aria-labelledby="odTitle">
+    <div class="dlg-body">
+    <h2 id="odTitle">레이어 순서 예외</h2>
+    <div class="od-row"><span class="od-lbl">모양</span><select id="odV" aria-label="적용할 모양"></select></div>
+    <div class="od-row"><span class="od-lbl">방향</span><div id="odDirs" class="od-chips"></div></div>
+    <div class="od-row"><span class="od-lbl">위치</span><div id="odPos" class="od-chips"></div></div>
+    <div class="od-row"><span class="od-lbl">메모</span><input type="text" id="odNote" maxlength="80" placeholder="선택 · AI에게 남길 설명"></div>
+    <div id="odAlt" class="od-alt-box"></div>
+    <div id="odList" class="od-list"></div>
+    <div class="dlg-actions"><button type="button" id="odCancel">닫기</button><button type="button" class="primary" id="odApply">예외 추가</button></div>
+    </div>
+  </dialog>
 
   <dialog id="shareDlg" class="dlg" aria-labelledby="shTitle">
     <form method="dialog">
@@ -345,6 +358,8 @@
           <li><b>조건부 버전 (2버전)</b> — 도트 편집 창 위쪽의 <b>+ 버전 추가</b>를 누르면 지금 그림이 복사된 2버전이 생겨요. 조건(함께 쓰이는 파츠 · 모든 모양/특정 모양)을 고르고 그리면,
             그 파츠가 최종본에 보일 때만 <b>그 칸</b>이 2버전으로 바뀌어요. 조건 줄의 <b>함께 적용할 애니</b>를 체크하면, 그 애니에서 같은 그림(같은 파일이나 픽셀이 같은 복사본)을 쓰는 같은 방향 칸에도 같은 버전이 걸려요. 지금 애니 안에서 같은 그림을 쓰는 다른 칸도 함께 바뀌어요. 예: 앞머리 우측 기본 이미지의 2버전 = 뒷머리와 함께일 때.
             기본(정지) 칸의 버전은 애니 1번에 자동으로 붙은 기본 이미지에도 따라가요. 미리보기 탭의 기본 칸도 더블클릭하면 도트 편집이 열려요. 버전이 있는 칸에는 <b>N버전</b> 표시가 붙어요.</li>
+          <li><b>레이어 순서 예외 (우클릭)</b> — 레이어를 우클릭 → <b>↕ 레이어 순서 예외…</b>에서 모양(모든 모양/모양 N)·방향을 고르고 <b>맨 앞 / 맨 뒤 / 기준 파츠 앞·뒤</b>로 옮겨요.
+            이 파츠를 조건으로 2버전을 쓰는 파츠가 있으면, 그 방향에서 <b>2버전 그대로</b>를 쓸지 <b>1버전</b>을 쓸지도 함께 골라요. 같은 창에서 기존 예외를 지울 수 있어요.</li>
           <li><b>레이어 우클릭</b> — 레이어 목록에서 레이어를 우클릭하면 <b>삭제</b> 메뉴가 떠요. 폴더를 우클릭하면 폴더만 지우기(안의 레이어는 남김) / 폴더와 레이어 모두 지우기를 고를 수 있어요.</li>
           <li><b>우클릭 복사</b> — 칸 안의 이미지를 <b>마우스 오른쪽 버튼</b>으로 누르면 같은 칸 바로 뒤에 복사돼요(위치값도 같이). 미리보기·애니메이션 탭, 기본 이미지 줄 모두 돼요.
             움직임 템플릿 칸에서는 그 프레임 그림이 다음 칸에 교체 그림으로 복사돼요. <kbd>Ctrl</kbd>+<kbd>Z</kbd>로 되돌릴 수 있어요.</li>
@@ -416,10 +431,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261223e"></script>
-  <script src="js/zip.js?v=20261223e"></script>
-  <script src="js/store.js?v=20261223e"></script>
-  <script src="js/sample.js?v=20261223e"></script>
-  <script src="js/app.js?v=20261223e"></script>
+  <script src="js/gif.js?v=20261223f"></script>
+  <script src="js/zip.js?v=20261223f"></script>
+  <script src="js/store.js?v=20261223f"></script>
+  <script src="js/sample.js?v=20261223f"></script>
+  <script src="js/app.js?v=20261223f"></script>
 </body>
 </html>

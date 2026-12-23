@@ -542,3 +542,21 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .seg button.on{background:var(--primary);color:#fff}
 .pix-anims{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;width:100%;font-size:12px}
 .pix-anims > span{color:var(--muted)}
+/* 순서 예외 창 */
+.od-dlg{width:min(520px,94vw)}
+.od-dlg h2{margin:0 0 12px;font-size:17px}
+.od-row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.od-lbl{width:44px;flex:none;font-size:13px;color:var(--muted)}
+.od-row input[type=text]{flex:1}
+.od-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.od-dir,.od-pos{position:relative;cursor:pointer}
+.od-dir input,.od-pos input{position:absolute;opacity:0;pointer-events:none}
+.od-dir span,.od-pos span{display:inline-block;padding:5px 12px;border:1px solid var(--border-strong);border-radius:999px;font-size:13px;background:#fff}
+.od-dir input:checked+span,.od-pos input:checked+span{background:var(--primary);border-color:var(--primary);color:#fff}
+.od-dir input:focus-visible+span,.od-pos input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+.od-alt-box:not(:empty){margin:12px 0;padding:10px;background:#f4effc;border-radius:10px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.od-alt-box small{color:var(--muted)}
+.od-alt{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.od-list:not(:empty){margin-top:12px;border-top:1px solid var(--border);padding-top:10px;font-size:13px;display:flex;flex-direction:column;gap:6px}
+.od-rule{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.od-rule.off{opacity:.55}
