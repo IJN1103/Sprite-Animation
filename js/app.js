@@ -3265,13 +3265,37 @@
     }
     return out;
   }
-  function removeAltGroup(v, sid, g, keep) {
+  function removeAltGroup(v, sid, g, keep, only) {
     const al = v.alts && v.alts[sid];
     if (!al) return;
     for (const d in al) for (const i in al[d]) {
       if (keep && keep.d === d && keep.k === +i) continue;
-      al[d][i] = al[d][i].filter(a => a.g !== g); if (!al[d][i].length) delete al[d][i];
+      al[d][i] = al[d][i].filter(a => !(a.g === g && (!only || only(a)))); if (!al[d][i].length) delete al[d][i];
     }
+  }
+  const loadImgEl = id => getImg(id) || (P.images[id] ? new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = P.images[id].data; }) : Promise.resolve(null));
+  /** 1버전(base)과 2버전(ver)의 차이(바뀐 픽셀)만 다른 그림(target) 위에 얹은 새 이미지 */
+  async function diffRec(target, base, ver, name) {
+    const w = target.naturalWidth, h = target.naturalHeight;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(target, 0, 0);
+    const out = g.getImageData(0, 0, w, h), o = out.data;
+    const px = (im, x, y) => (x < im.width && y < im.height) ? (y * im.width + x) * 4 : -1;
+    let n = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const a = px(base, x, y), b = px(ver, x, y);
+      const A = a < 0 ? [0, 0, 0, 0] : base.data.slice(a, a + 4), B = b < 0 ? [0, 0, 0, 0] : ver.data.slice(b, b + 4);
+      if (!A[3] && !B[3]) continue;
+      if (A[0] === B[0] && A[1] === B[1] && A[2] === B[2] && A[3] === B[3]) continue;
+      const k = (y * w + x) * 4; o[k] = B[0]; o[k + 1] = B[1]; o[k + 2] = B[2]; o[k + 3] = B[3]; n++;
+    }
+    g.putImageData(out, 0, 0);
+    const data = cv.toDataURL('image/png');
+    const im = new Image(); im.src = data; await im.decode();
+    const rec = { id: 'img_' + uid(), name, orig: name, data, w, h, hash: pixelHash(im) };
+    imgCache.set(rec.id, im);
+    return { rec, n };
   }
   function pxUseVer(i, quiet) {
     if (PX.vers[PX.cur] && !quiet) PX.vers[PX.cur].img = PX.img;
@@ -3604,6 +3628,28 @@
     const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, g: x.alt.g }));
     const groups = PX.vers.slice(1).map(x => x.alt);
     const report = [];
+    // 다른 애니에서 자동으로 걸린 사본(직접 다듬은 칸이 아님): 표시가 있거나, 이 칸의 예전 그림을 그대로 쓰는 것
+    const srcOf = {}; PX.vers.slice(1).forEach(x => { srcOf[x.alt.g] = x.src; });
+    const isCopy = a => a.from || (srcOf[a.g] && a.img === srcOf[a.g]);
+    const hasOwn = (s2, d, k, g) => altsOf(v, s2, d, k).some(a => a.g === g && !isCopy(a));
+    // 같은 그림이 없는 애니 → 같은 방향·같은 번호 칸(기본이면 1번) 그림에 1버전과 달라진 부분만 얹어서
+    const derived = [];
+    try {
+      for (let i = 1; i < PX.vers.length; i++) {
+        const x = PX.vers[i], a = x.alt;
+        for (const s2 of P.states) {
+          if (s2.id === sid || !a.anims.has(s2.id) || sameImageCells(p, s2.id, c.id, dir).length) continue;
+          const r = partFrames(p, s2.id, dir), k = isStill(s2.id) ? 0 : fi;
+          if (k >= r.ids.length || (r.via && (r.via.startsWith('idle') || r.via === 'mirror')) || (r.fl ? r.fl[k] : r.flip)) { derived.push({ s2, a, none: true }); continue; }
+          if (hasOwn(s2.id, dir, k, a.g)) { derived.push({ s2, a, own: true }); continue; }
+          const tim = await loadImgEl(r.ids[k]);
+          if (!tim) continue;
+          const nm = `${p.name}_${DIR_TO_KO[dir]}_${v.num}${isStill(s2.id) ? '' : `_${s2.name}_${k + 1}`}_v${i + 1}.png`;
+          const { rec: dr } = await diffRec(tim, PX.vers[0].img, x.img, nm);
+          derived.push({ s2, a, d: dir, k, rec: dr });
+        }
+      }
+    } catch (e) { console.warn(e); }
     const altDirty = PX.altsChanged || altRecs.some(Boolean);
     mutate(() => {
       registerImages(altRecs.filter(Boolean));
@@ -3612,18 +3658,29 @@
       // (지금 애니도 같은 그림을 쓰는 다른 칸이 있으면 함께)
       const keepG = new Set(groups.map(a => a.g)), here = { d: dir, k: fi };
       for (const gOld of PX.oldGroups || []) if (!keepG.has(gOld)) for (const s2 of P.states) removeAltGroup(v, s2.id, gOld, s2.id === sid ? here : null);
+      registerImages(derived.filter(x => x.rec).map(x => x.rec));
       for (const s2 of P.states) {
         const cur = s2.id === sid;
         const cells = cur || groups.some(a => a.anims.has(s2.id)) ? sameImageCells(p, s2.id, c.id, dir).filter(x => !(cur && x.d === dir && x.k === fi)) : [];
         for (const a of groups) {
-          removeAltGroup(v, s2.id, a.g, cur ? here : null);
-          if (!cur && !a.anims.has(s2.id)) continue;
+          const on = cur || a.anims.has(s2.id);
+          // 체크한 애니: 자동 사본만 새로 만들고, 그 칸에서 직접 다듬은 버전은 남김 / 체크 뺀 애니: 모두 정리
+          removeAltGroup(v, s2.id, a.g, cur ? here : null, on ? isCopy : null);
+          if (!on) continue;
           const entry = altList.find(x => x.g === a.g);
-          // 그 칸에 따로 만들어 둔 같은 조건의 버전이 있으면 이걸로 바꿈 (앞에 있는 버전이 먼저 쓰여서, 남겨 두면 새 설정이 안 보임)
+          // 그 칸에 따로 만들어 둔 같은 조건의 다른 버전은 이걸로 바꿈 (앞에 있는 버전이 먼저 쓰여서, 남겨 두면 새 설정이 안 보임)
           const same = x => x.g !== entry.g && x.part === entry.part && (x.v || 0) === (entry.v || 0);
-          for (const { d, k } of cells) setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k).filter(x => !same(x)), { ...entry }]);
-          if (!cur) report.push(`${s2.name} ${cells.length}칸`);
-          else if (cells.length) report.push(`${s2.name}의 같은 그림 ${cells.length}칸`);
+          const put = (d, k, img) => setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k).filter(x => !same(x)), { ...entry, img, from: true }]);
+          let n = 0;
+          for (const { d, k } of cells) { if (hasOwn(s2.id, d, k, a.g)) continue; put(d, k, entry.img); n++; }
+          if (cur) { if (n) report.push(`${s2.name}의 같은 그림 ${n}칸`); continue; }
+          const dv = derived.filter(x => x.s2 === s2 && x.a === a);
+          for (const x of dv) if (x.rec) put(x.d, x.k, x.rec.id);
+          if (n) report.push(`${s2.name} ${n}칸`);
+          if (dv.some(x => x.rec)) report.push(`${s2.name} ${dv[0].k + 1}번 칸(달라진 부분만)`);
+          if (dv.some(x => x.own)) report.push(`${s2.name}: 직접 다듬은 버전 유지`);
+          if (!n && !dv.length && !cells.length) report.push(`${s2.name} 0칸`);
+          if (dv.some(x => x.none)) report.push(`${s2.name} 0칸`);
         }
       }
       if (!rec) return;
@@ -3643,7 +3700,7 @@
     const rep2 = [...new Set(report)];
     const none = rep2.filter(x => / 0칸$/.test(x));
     toast(`${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'}에 적용했어요${nAlt ? ` · 버전 ${nAlt + 1}개 (${altList.map(a => '+' + altLabel(a)).join(', ')})` : ''}` +
-      (rep2.length ? ` · 함께 적용: ${rep2.join(', ')}` : '') + (none.length ? ` — ${none.map(x => x.replace(/ 0칸$/, '')).join(', ')}에는 같은 그림을 쓰는 칸이 없어요` : '') + ' (Ctrl+Z로 되돌리기)', 6000);
+      (rep2.length ? ` · 함께 적용: ${rep2.join(', ')}` : '') + (none.length ? ` — ${none.map(x => x.replace(/ 0칸$/, '')).join(', ')}에는 넣을 칸이 없어요(그 번호 프레임이 없거나 반전·아이들 대체 칸)` : '') + ' (Ctrl+Z로 되돌리기)', 6000);
   }
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
