@@ -1281,14 +1281,15 @@
   document.body.appendChild(ctxMenu);
   let ctxTarget = null;
   const closeCtx = () => { ctxMenu.hidden = true; ctxTarget = null; };
+  let ctxOpenedAt = 0;
   function openCtx(x, y, html, target) {
-    ctxTarget = target;
+    ctxTarget = target; ctxOpenedAt = Date.now();
     ctxMenu.innerHTML = html;
     ctxMenu.hidden = false;
     const r = ctxMenu.getBoundingClientRect();
     ctxMenu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
     ctxMenu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
-    ctxMenu.querySelector('button').focus();
+    ctxMenu.querySelector('button:not([disabled])').focus({ preventScroll: true });
   }
   partList.addEventListener('contextmenu', e => {
     const pli = e.target.closest('.part-item'), fli = e.target.closest('.folder-item');
@@ -1316,12 +1317,19 @@
     closeCtx();
     if (act === 'delPart' && getPart(T.part)) deletePart(getPart(T.part));
     if (act === 'order' && getPart(T.part)) openOrderDlg(getPart(T.part));
+    if (T.cell && getPart(T.cell.p.id)) {
+      if (act === 'imgCopy') imgCopy(T.cell);
+      if (act === 'pasteAfter') imgPaste(T.cell, 'after');
+      if (act === 'pasteReplace') imgPaste(T.cell, 'replace');
+      if (act === 'pasteEnd') imgPaste(T.cell, 'end');
+    }
     if (act === 'delFolder' && getFolder(T.folder)) deleteFolder(getFolder(T.folder), false);
     if (act === 'delFolderAll' && getFolder(T.folder)) deleteFolder(getFolder(T.folder), true);
   });
   document.addEventListener('mousedown', e => { if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) closeCtx(); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !ctxMenu.hidden) { e.stopPropagation(); closeCtx(); } }, true);
-  window.addEventListener('scroll', () => { if (!ctxMenu.hidden) closeCtx(); }, true);
+  // 메뉴를 연 직후에 늦게 도착하는 스크롤 이벤트로 바로 닫히지 않게
+  window.addEventListener('scroll', () => { if (!ctxMenu.hidden && Date.now() - ctxOpenedAt > 250) closeCtx(); }, true);
   window.addEventListener('resize', closeCtx);
   function makeFolder() {
     const names = new Set(P.folders.map(f => f.name));
@@ -2252,54 +2260,77 @@
 
   let lastPick = {};
   // 우클릭 = 같은 칸(섹션)에 바로 뒤로 복사 (미리보기·애니메이션 공통)
-  editor.addEventListener('contextmenu', e => {
+  // 이미지 우클릭 → 복사 / 붙여넣기 메뉴 (다른 칸·방향·애니·파츠에도 붙여넣기)
+  let imgClip = null; // { id, part, label, fo }
+  /** 우클릭한 칸 정보 */
+  function cellAt(el) {
     const p = selPart();
-    const th = e.target.closest('.thumb, .mslot');
-    if (!p || !th) return;
+    if (!p) return null;
+    const th = el.closest('.thumb, .mslot'), sec = el.closest('.sector'), fr = el.closest('.frames');
+    if (th && th.classList.contains('mslot')) return { p, kind: 'mslot', sid: edSid(), dir: th.dataset.dir || sec.dataset.dir, i: +th.dataset.i };
+    if (th && th.classList.contains('bfirst')) return { p, kind: 'bfirst', sid: edSid(), dir: sec.dataset.dir, i: 0 };
+    if (th && fr) return { p, kind: 'thumb', sid: fr.dataset.sid || edSid(), dir: fr.dataset.dir || sec.dataset.dir, i: +th.dataset.i };
+    const tile = el.closest('.add-tile, .frames');
+    if (tile && sec && !el.closest('.mslots')) { const f2 = sec.querySelector('.frames'); return { p, kind: 'end', sid: (f2 && f2.dataset.sid) || edSid(), dir: sec.dataset.dir }; }
+    return null;
+  }
+  /** 그 칸의 그림 id와 위치값 (반전된 그림은 null) */
+  function cellImage(c) {
+    const v = activeV(c.p);
+    if (c.kind === 'mslot') { const r = partFrames(c.p, c.sid, c.dir); return r.fl && r.fl[c.i] ? null : { id: r.ids[c.i], fo: foOf(v, c.sid, c.dir)[c.i] || null }; }
+    if (c.kind === 'bfirst') { const b = baseOf(c.p, c.dir); return b && !b.flip ? { id: b.id, fo: foOf(v, c.sid, c.dir)[0] || null } : null; }
+    const arr = sector(c.p, c.sid, c.dir), k0 = baseFirst(c.p, c.sid, c.dir, arr) ? 1 : 0;
+    return { id: arr[c.i], fo: foOf(v, c.sid, c.dir)[c.i + k0] || null };
+  }
+  const cellLabel = c => `${c.p.name} · ${getState(c.sid).name} · ${DIR_LABEL[c.dir]}${c.kind === 'end' ? '' : ` ${c.i + 1}번`}`;
+  editor.addEventListener('contextmenu', e => {
+    const c = cellAt(e.target);
+    if (!c) return;
     e.preventDefault();
-    const sec = th.closest('.sector');
-    const v = activeV(p);
-    if (th.classList.contains('mslot')) {
-      // 움직임 템플릿 칸: 이 프레임 그림을 다음 칸에 교체 그림으로 복사
-      const sid = edSid(), dir = th.dataset.dir || sec.dataset.dir, i = +th.dataset.i;
-      const r = partFrames(p, sid, dir);
-      if (i + 1 >= r.ids.length) { toast('마지막 칸이라 뒤에 복사할 칸이 없어요 (템플릿 프레임 수를 늘려 주세요)'); return; }
-      if (r.fl && r.fl[i]) { toast('반대쪽을 반전해 쓰는 칸이라 복사할 수 없어요'); return; }
-      mutate(() => { setOver(v, sid, dir, i + 1, r.ids[i]); });
-      toast(`${DIR_LABEL[dir]} ${i + 1}번 그림을 ${i + 2}번 칸에 복사했어요 (Ctrl+Z로 되돌리기)`);
-      return;
-    }
-    const fr = th.closest('.frames');
-    if (!fr && !th.classList.contains('bfirst')) return;
-    const dir = (fr && fr.dataset.dir) || sec.dataset.dir;
-    const sid = (fr && fr.dataset.sid) || edSid();
-    let id, at, o = null;
-    mutate(() => {
-      const arr = sector(p, sid, dir);
-      const k0 = baseFirst(p, sid, dir, arr) ? 1 : 0;
-      if (th.classList.contains('bfirst')) {
-        // 자동으로 붙은 1번(기본 이미지)을 복사 → 직접 넣은 프레임 맨 앞(2번)에
-        const b = baseOf(p, dir);
-        id = b && !b.flip ? b.id : null; at = 0; // 반대쪽 반전 그림은 그대로 복사하면 방향이 틀어져서 제외
-        o = foOf(v, sid, dir)[0] || null;
-      } else {
-        const i = +th.dataset.i;
-        id = arr[i]; at = i + 1;
-        o = foOf(v, sid, dir)[i + k0] || null;
-      }
-      if (!id) return;
-      // 1번(자동 기본)을 복사할 때는 1번도 직접 넣은 프레임으로 고정해야 복사본이 사라지지 않음
-      if (th.classList.contains('bfirst') && k0) arr.splice(0, 0, id, id);
-      else arr.splice(at, 0, id);
-      foShift(v, sid, dir, at + k0, 1);
-      if (o) setFo(v, sid, dir, at + k0, o);
-    });
-    if (!id) { toast('반대쪽을 반전해 쓰는 그림이라 복사할 수 없어요'); return; }
-    const still = isStill(sid);
-    toast(still
-      ? `${DIR_LABEL[dir]} 기본 이미지를 복사했어요. 기본(정지)은 맨 앞 1장만 최종본에 쓰여요 (Ctrl+Z로 되돌리기)`
-      : `${DIR_LABEL[dir]} 프레임을 바로 뒤에 복사했어요 (Ctrl+Z로 되돌리기)`, 3500);
+    const can = !!(imgClip && P.images[imgClip.id]);
+    const clipNm = can ? esc(imgClip.label) : '';
+    let html = `<div class="ctx-title">${esc(cellLabel(c))}</div>`;
+    if (c.kind !== 'end') html += `<button role="menuitem" data-ctx="imgCopy">📋 복사</button>`;
+    if (c.kind === 'mslot') html += `<button role="menuitem" data-ctx="pasteReplace"${can ? '' : ' disabled'}>📥 붙여넣기 <small>이 칸 그림 교체</small></button>`;
+    else if (c.kind === 'end') html += `<button role="menuitem" data-ctx="pasteEnd"${can ? '' : ' disabled'}>📥 붙여넣기 <small>맨 뒤에 추가</small></button>`;
+    else html += `<button role="menuitem" data-ctx="pasteAfter"${can ? '' : ' disabled'}>📥 붙여넣기 <small>이 칸 뒤에 추가</small></button>
+      <button role="menuitem" data-ctx="pasteReplace"${can ? '' : ' disabled'}>🔁 붙여넣기 <small>이 칸 그림 교체</small></button>`;
+    html += can ? `<div class="ctx-clip">복사한 그림: ${clipNm}</div>` : `<div class="ctx-clip">복사한 그림 없음</div>`;
+    openCtx(e.clientX, e.clientY, html, { cell: c });
   });
+  function imgCopy(c) {
+    const im = cellImage(c);
+    if (!im || !im.id) { toast('반대쪽을 반전해 쓰는 그림이라 복사할 수 없어요'); return; }
+    imgClip = { id: im.id, part: c.p.id, label: cellLabel(c), fo: im.fo };
+    toast(`복사했어요: ${cellLabel(c)} — 붙여넣을 칸을 우클릭하세요`, 3000);
+  }
+  function imgPaste(c, how) {
+    if (!imgClip || !P.images[imgClip.id]) { toast('먼저 그림을 복사해 주세요'); return; }
+    const { id } = imgClip, v = activeV(c.p);
+    const fo = imgClip.part === c.p.id ? imgClip.fo : null; // 같은 파츠일 때만 위치값도 같이
+    mutate(() => {
+      if (c.kind === 'mslot') { setOver(v, c.sid, c.dir, c.i, id); if (fo) setFo(v, c.sid, c.dir, c.i, fo); return; }
+      const arr = sector(c.p, c.sid, c.dir), b = baseOf(c.p, c.dir);
+      const k0 = baseFirst(c.p, c.sid, c.dir, arr) ? 1 : 0;
+      if (how === 'replace') {
+        if (c.kind === 'bfirst') { if (arr.length) arr.unshift(id); else arr.push(id); }
+        else arr[c.i] = id;
+        const fi = c.kind === 'bfirst' ? 0 : c.i + k0;
+        if (fi === 0 && !isStill(c.sid) && baseFirst(c.p, c.sid, c.dir, arr)) setNoBase(v, c.sid, c.dir, true);
+        if (fo) setFo(v, c.sid, c.dir, fi, fo);
+        return;
+      }
+      const at = c.kind === 'end' ? arr.length : c.kind === 'bfirst' ? 0 : c.i + 1;
+      arr.splice(at, 0, id);
+      // 자동으로 붙던 1번(기본)이 붙여넣은 그림 때문에 빠지지 않게
+      if (k0 && b && !baseFirst(c.p, c.sid, c.dir, arr)) { arr.unshift(b.id); foShift(v, c.sid, c.dir, 0, 0); }
+      const k1 = baseFirst(c.p, c.sid, c.dir, arr) ? 1 : 0;
+      const pos = arr.indexOf(id, at) + k1;
+      foShift(v, c.sid, c.dir, pos, 1);
+      if (fo) setFo(v, c.sid, c.dir, pos, fo);
+    });
+    toast(`붙여넣었어요: ${cellLabel(c)}${how === 'replace' || c.kind === 'mslot' ? ' (교체)' : ''} · Ctrl+Z로 되돌리기`, 3000);
+  }
 
   // 프레임 드래그(순서 변경·칸 이동) + 파일 드롭
   let dragFrame = null;

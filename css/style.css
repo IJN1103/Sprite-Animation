@@ -560,3 +560,5 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .od-list:not(:empty){margin-top:12px;border-top:1px solid var(--border);padding-top:10px;font-size:13px;display:flex;flex-direction:column;gap:6px}
 .od-rule{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .od-rule.off{opacity:.55}
+.ctx-menu button[disabled]{opacity:.45;cursor:default;background:none}
+.ctx-menu .ctx-clip{font-size:11px;color:var(--muted);padding:4px 10px 6px;border-top:1px solid var(--border);margin-top:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

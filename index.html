@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261223g">
+  <link rel="stylesheet" href="css/style.css?v=20261223i">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -361,8 +361,8 @@
           <li><b>레이어 순서 예외 (우클릭)</b> — 레이어를 우클릭 → <b>↕ 레이어 순서 예외…</b>에서 모양(모든 모양/모양 N)·방향을 고르고 <b>맨 앞 / 맨 뒤 / 기준 파츠 앞·뒤</b>로 옮겨요.
             이 파츠를 조건으로 2버전을 쓰는 파츠가 있으면, 그 방향에서 <b>2버전 그대로</b>를 쓸지 <b>1버전</b>을 쓸지도 함께 골라요. 같은 창에서 기존 예외를 지울 수 있어요.</li>
           <li><b>레이어 우클릭</b> — 레이어 목록에서 레이어를 우클릭하면 <b>삭제</b> 메뉴가 떠요. 폴더를 우클릭하면 폴더만 지우기(안의 레이어는 남김) / 폴더와 레이어 모두 지우기를 고를 수 있어요.</li>
-          <li><b>우클릭 복사</b> — 칸 안의 이미지를 <b>마우스 오른쪽 버튼</b>으로 누르면 같은 칸 바로 뒤에 복사돼요(위치값도 같이). 미리보기·애니메이션 탭, 기본 이미지 줄 모두 돼요.
-            움직임 템플릿 칸에서는 그 프레임 그림이 다음 칸에 교체 그림으로 복사돼요. <kbd>Ctrl</kbd>+<kbd>Z</kbd>로 되돌릴 수 있어요.</li>
+          <li><b>우클릭 복사·붙여넣기</b> — 칸 안의 이미지를 우클릭 → <b>📋 복사</b>. 붙여넣을 칸을 우클릭 → <b>📥 이 칸 뒤에 추가</b> 또는 <b>🔁 이 칸 그림 교체</b>.
+            빈 곳이나 <b>+ 추가</b> 칸을 우클릭하면 <b>맨 뒤에 추가</b>. 다른 방향·애니·파츠에도 붙여넣을 수 있고, 같은 파츠면 위치값도 같이 들어가요. 템플릿 칸은 교체 그림으로 들어가요.</li>
           <li><b>방향별 레이어 순서 예외</b> — 파츠 편집(미리보기 탭)의 <b>「방향별 레이어 순서 예외」</b>에서 모양(특정 모양만 / 모든 모양), 방향, 기준 파츠, 앞/뒤를 고르고 메모를 남겨요.
             예: 옆머리 <b>모든 모양</b> · 후면일 때 얼굴 <b>뒤에</b>. 그 방향 최종본에만 반영되고, 최종본 칸 아래와 레이어 목록(↕)에 표시돼요.
             공유 패키지의 README·manifest.json에도 <b>AI용 주석</b>과 방향별 실제 레이어 순서로 남아요.</li>
@@ -431,10 +431,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261223g"></script>
-  <script src="js/zip.js?v=20261223g"></script>
-  <script src="js/store.js?v=20261223g"></script>
-  <script src="js/sample.js?v=20261223g"></script>
-  <script src="js/app.js?v=20261223g"></script>
+  <script src="js/gif.js?v=20261223i"></script>
+  <script src="js/zip.js?v=20261223i"></script>
+  <script src="js/store.js?v=20261223i"></script>
+  <script src="js/sample.js?v=20261223i"></script>
+  <script src="js/app.js?v=20261223i"></script>
 </body>
 </html>
