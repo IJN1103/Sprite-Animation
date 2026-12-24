@@ -565,3 +565,9 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .pix-ex{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;width:100%;font-size:12px}
 .pix-ex > span:first-child{color:var(--muted)}
 .pix-ex em{color:var(--muted);font-size:12px}
+.mode-bar[hidden]{display:none}
+.layer-set{margin-top:14px;border:1px solid var(--border);border-radius:12px;padding:8px 12px;background:#fafcff}
+.layer-set>summary{cursor:pointer;font-size:13px;padding:4px 0}
+.layer-set>summary small{color:var(--muted);font-weight:normal}
+.layer-set[open]>summary{margin-bottom:8px}
+.fd-del-row{display:flex;justify-content:flex-end;margin-bottom:6px}

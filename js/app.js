@@ -1471,8 +1471,7 @@
   const stateSettings = $('#stateSettings');
   function renderStates() {
     const anim = ui.mode === 'anim';
-    if (anim && getState(ui.stateId).still) ui.stateId = (P.states.find(s => !s.still) || P.states[0]).id;
-    stateTabs.innerHTML = P.states.filter(s => !(anim && s.still)).map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
+    stateTabs.innerHTML = P.states.map(s => `<button role="tab" data-id="${s.id}" aria-selected="${s.id === ui.stateId}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 최종본"' : ''}>${esc(s.name)}${s.still ? '<span class="still-tag">정지</span>' : ''}${s.key ? `<span class="key">${esc(keyLabel(s.key))}</span>` : ''}</button>`).join('') +
       (anim ? '<button class="add-tab" data-act="add" title="공격·점프 등 상태 추가" aria-label="상태 추가">+ 상태</button>' : '');
     const st = getState(ui.stateId);
     renderMotion(st);
@@ -1712,31 +1711,63 @@
   const SM_ICON = k => ICON[k].replace('<svg', '<svg width="13" height="13"');
   function renderEditor() {
     const f = getFolder(ui.folderId);
-    if (f) { ui.mode === 'anim' ? renderFolderAnim(f) : renderFolderEdit(f); return; }
+    if (f) {
+      if (getState(ui.stateId).still) { renderFolderEdit(f); return; }
+      renderFolderAnim(f);
+      editor.insertAdjacentHTML('beforeend', `<details class="layer-set" id="folderSet"${ui.layerSetOpen ? ' open' : ''}><summary><b>폴더 설정</b> <small>이름 · 보이기 · 안의 레이어</small></summary>${folderEditHTML(f).replace(/<div class="card-head">[\s\S]*?<\/div>/, '<div class="fd-del-row"><button id="fdDel" class="sm danger" title="폴더만 지우고 안의 레이어는 남겨요">폴더 삭제</button></div>').replace(/<label class="sr-only" for="fdName">[^<]*<\/label>\s*<input[^>]*id="fdName"[^>]*>/, '')}</details>`);
+      $('#folderSet').addEventListener('toggle', e => { ui.layerSetOpen = e.target.open; });
+      return;
+    }
     const p = selPart();
     if (!p) {
       editor.innerHTML = `<div class="card-head"><h2>${ui.mode === 'anim' ? '애니메이션 편집' : '파츠 편집'}</h2></div>
         <div class="empty">왼쪽에서 파츠나 폴더를 ${ui.mode === 'anim' ? '선택' : '추가하거나 선택'}하세요.<br><br>
-        ${ui.mode === 'anim' ? '' : '<button class="primary" id="edAddFirst">+ 첫 파츠 만들기</button>'}</div>`;
+        <button class="primary" id="edAddFirst">+ 첫 파츠 만들기</button></div>`;
       if ($('#edAddFirst')) $('#edAddFirst').onclick = () => addPart('머리');
       return;
     }
     const variants = `<div class="state-pill">모양 (파츠넘버):
-        <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}${ui.mode === 'anim' ? '' : '<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button>'}</div>
-        ${ui.mode !== 'anim' && p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
+        <div class="tabs" id="edVariants">${p.variants.map(v => `<button data-num="${v.num}" aria-selected="${v.num === p.active}" title="모양 ${v.num}${v.num === p.active ? ' (최종본에 사용 중)' : ''}">${v.num}</button>`).join('')}<button data-act="addv" class="add-tab" title="새 모양 추가">+ 모양</button></div>
+        ${p.variants.length > 1 ? `<button id="edDelV" class="sm danger" title="모양 ${p.active} 삭제">모양 ${p.active} 삭제</button>` : ''}
       </div>`;
     if (ui.mode === 'anim') {
       const st = getState(ui.stateId);
       const f0 = folderOfPart(p);
+      const setOpen = ui.layerSetOpen ? ' open' : '';
       editor.innerHTML = `
-        <div class="card-head"><h2>애니메이션 편집</h2></div>
+        <div class="card-head"><h2>애니메이션 편집</h2>
+          <div class="btn-group">
+            <button id="edDup" class="sm" title="파츠 복제">${SM_ICON('copy')} 복제</button>
+            <button id="edDel" class="sm danger" title="파츠 삭제">${SM_ICON('trash')} 삭제</button>
+          </div></div>
         <p class="ed-sub"><b>${esc(p.name)}</b> 레이어${f0 ? ` · 📁 ${esc(f0.name)} 폴더 안 (폴더 움직임이 함께 더해져요)` : ''}</p>
         ${variants}
         <div class="state-pill">애니메이션:
-          <div class="tabs" id="edStates">${animStates().map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}">${esc(s.name)}</button>`).join('')}</div>
+          <div class="tabs" id="edStates">${P.states.map(s => `<button data-id="${s.id}" aria-selected="${s.id === st.id}"${s.still ? ' class="still-tab" title="애니메이션 없는 정지 이미지 (애니 1번에 자동으로 붙어요)"' : ''}>${esc(s.name)}${s.still ? ' <small>정지</small>' : ''}</button>`).join('')}</div>
         </div>
-        ${renderBaseStrip(p)}
-        ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
+        ${st.still ? '<p class="ed-sub">기본(정지) 이미지 — 애니메이션 1번 프레임에 자동으로 붙어요.</p>' : renderBaseStrip(p)}
+        ${DIRS.map(d => renderSector(p, st, d)).join('')}
+        ${renderOrderRules(p)}
+        <details class="layer-set" id="layerSet"${setOpen}>
+          <summary><b>레이어 설정</b> <small>이름 · 보이기 · 위치 · 폴더 · 모양별 숨김 규칙 · 파일 일괄 업로드</small></summary>
+          <div class="ed-top">
+            <label class="sr-only" for="edName">파츠 이름</label>
+            <input type="text" id="edName" value="${esc(p.name)}" maxlength="30" spellcheck="false">
+            <label class="check"><input type="checkbox" id="edVis" ${p.visible ? 'checked' : ''}> 보이기</label>
+          </div>
+          <div class="ed-meta">
+            <label title="파츠 이미지를 그릴 위치 (캔버스 왼쪽 위 기준)">위치 X <input type="number" id="edX" value="${p.x}" step="1"></label>
+            <label>Y <input type="number" id="edY" value="${p.y}" step="1"></label>
+            <label title="레이어를 묶을 폴더">폴더 <select id="edFolder"><option value="">없음</option>${P.folders.map(x => `<option value="${x.id}" ${p.folder === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">+ 새 폴더…</option></select></label>
+          </div>
+          ${renderHideRules(p)}
+          <div class="bulk-drop" id="bulkDrop" tabindex="0" role="button">
+            <b>파일 일괄 업로드</b> — 여기에 놓거나 클릭<br>
+            <code>파츠이름_방향_파츠넘버_애니메이션이름_애니넘버</code><br>
+            애니메이션 이름·넘버를 빼면(<code>파츠이름_방향_파츠넘버</code>) 기본(정지) 이미지로 들어가요
+          </div>
+        </details>`;
+      $('#layerSet').addEventListener('toggle', e => { ui.layerSetOpen = e.target.open; });
       return;
     }
     const st = getState('base');
@@ -1768,9 +1799,10 @@
       ${DIRS.map(d => renderSector(p, st, d)).join('')}`;
   }
   // 미리보기 탭: 폴더 설정
-  function renderFolderEdit(f) {
+  function renderFolderEdit(f) { editor.innerHTML = folderEditHTML(f); }
+  function folderEditHTML(f) {
     const mem = P.parts.filter(p => p.folder === f.id), rest = P.parts.filter(p => p.folder !== f.id);
-    editor.innerHTML = `
+    return `
       <div class="card-head"><h2>폴더 편집</h2>
         <button id="fdDel" class="sm danger" title="폴더만 지우고 안의 레이어는 남겨요">${SM_ICON('trash')} 폴더 삭제</button></div>
       <div class="ed-top">
@@ -1781,7 +1813,7 @@
       <p class="ed-sub">안에 있는 레이어 (${mem.length})</p>
       <div class="fd-members">${mem.map(p => `<span class="fd-chip">${esc(p.name)}<button data-act="fdout" data-id="${p.id}" aria-label="${esc(p.name)} 폴더에서 빼기" title="폴더에서 빼기">×</button></span>`).join('') || '<em class="ed-sub">아직 없어요</em>'}</div>
       ${rest.length ? `<select id="fdAdd" aria-label="폴더에 레이어 넣기"><option value="">+ 레이어 넣기</option>${rest.map(p => `<option value="${p.id}">${esc(p.name)}${p.folder ? ` (지금 ${esc(getFolder(p.folder).name)})` : ''}</option>`).join('')}</select>` : ''}
-      <p class="hint">레이어 목록에서 레이어를 <b>폴더 위로 끌어다 놓아도</b> 들어가요. 폴더를 고른 채 <b>[애니메이션]</b> 탭으로 가면, 프레임마다 위치를 정해 안의 레이어를 <b>한꺼번에</b> 움직일 수 있어요.</p>`;
+      <p class="hint">레이어 목록에서 레이어를 <b>폴더 위로 끌어다 놓아도</b> 들어가요. 폴더를 고른 채 <b>애니메이션</b>을 고르면, 프레임마다 위치를 정해 안의 레이어를 <b>한꺼번에</b> 움직일 수 있어요.</p>`;
   }
   // 애니메이션 탭: 폴더 움직임 (프레임 수 + 프레임별 위치)
   const foldCanvas = document.createElement('canvas');
@@ -2013,7 +2045,7 @@
   function selectFrame(p, d, i, folder) {
     ui.sel = folder ? { folder: folder.id, sid: edSid(), dir: d, i } : { part: p.id, sid: edSid(), dir: d, i };
     const st = getState(edSid());
-    if (!st.still) { ui.playing = false; ui.frame = i; syncPlayBtn(); }
+    if (!st.still && !P.settings.keepPlay) { ui.playing = false; ui.frame = i; syncPlayBtn(); }
     renderEditor();
     const th = editor.querySelector(`.sector[data-dir="${d}"] [data-fi="${i}"]`);
     if (th) th.focus({ preventScroll: true });
@@ -2478,6 +2510,7 @@
     $('#optBaseFirst').checked = S.baseFirst;
     $('#optGrid').checked = S.grid;
     $('#optOnion').checked = S.onion;
+    $('#optKeepPlay').checked = !!S.keepPlay;
     $('#bgMode').value = S.bg;
     $('#bgColor').value = S.bgColor;
     $('#bgColor').disabled = S.bg !== 'solid';
@@ -2495,6 +2528,7 @@
   $('#optBaseFirst').addEventListener('change', e => setting('baseFirst', e.target.checked, true));
   $('#optGrid').addEventListener('change', e => setting('grid', e.target.checked));
   $('#optOnion').addEventListener('change', e => setting('onion', e.target.checked));
+  $('#optKeepPlay').addEventListener('change', e => { setting('keepPlay', e.target.checked); if (e.target.checked && !ui.playing) $('#btnPlay').click(); });
   $('#bgMode').addEventListener('change', e => setting('bg', e.target.value));
   $('#bgColor').addEventListener('change', e => setting('bgColor', e.target.value));
   $('#zoomSel').addEventListener('change', e => setting('zoom', +e.target.value));
@@ -3750,15 +3784,12 @@
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
   const modeBar = $('.mode-bar');
   function setMode(m, quiet) {
-    if (m !== 'anim') m = 'preview';
+    m = 'anim'; // 탭을 하나로 합침: 항상 애니메이션 화면 (기본(정지)도 애니메이션 목록에서 고름)
     ui.mode = m; ui.sel = null;
     document.body.classList.toggle('mode-preview', m === 'preview');
     document.body.classList.toggle('mode-anim', m === 'anim');
     modeBar.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
     try { localStorage.setItem('sps-mode', m); } catch (e) { /* 저장 못 해도 괜찮음 */ }
-    if (m === 'anim') {
-      if (getState(ui.stateId).still) ui.stateId = (P.states.find(s => !s.still) || P.states[0]).id;
-    }
     ui.t = 0;
     if (!quiet) { renderStates(); renderParts(); renderEditor(); }
   }
