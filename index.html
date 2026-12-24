@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261224f">
+  <link rel="stylesheet" href="css/style.css?v=20261224g">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -338,7 +338,7 @@
         <ul>
           <li>재생 줄의 <b>🧩 조합표</b>를 누르면, 모양이 여러 개인 파츠 두 개(예: 옆머리 × 뒷머리)의 모든 조합이 표로 펼쳐져요. <b>함께 볼 파츠</b>(예: 헤어)를 고르면 그 모양별로 표를 넘겨 봐요.</li>
           <li>칸을 누르고 <kbd>1</kbd> 자연스러움 ✓ / <kbd>2</kbd> 어색함 ✗ / <kbd>0</kbd> 지우기, 메모도 남겨요. <kbd>N</kbd>은 다음 안 본 조합, 방향키로 칸 이동. 애니·방향(4방향 모두)·프레임을 바꿔 볼 수 있어요.</li>
-          <li><b>조합 전용 버전</b> — 조합표에서 칸을 더블클릭한 뒤 도트 편집을 열면 <b>🧩 이 조합 전용 버전</b> 버튼이 생겨요. 그 조합(예: 옆머리 1번 + 뒷머리 2번)일 때만 쓰는 버전이라 다른 조합에는 영향이 없어요.
+          <li><b>조합 전용 버전</b> — 도트 편집의 <b>🧩 지금 조합 전용 버전</b> 버튼은 조합표에서 고른 가로·세로·함께 볼 파츠의 <b>지금 모양</b>으로 조합을 만들어요(조합표를 한 번 열어 파츠를 고르면 새로고침 뒤에도 기억해요. 같은 조합 버전이 이미 있으면 그 버전으로 옮겨가요). 그 조합(예: 옆머리 1번 + 뒷머리 2번)일 때만 쓰는 버전이라 다른 조합에는 영향이 없어요.
             직접 만들 때는 2버전 조건의 <b>그리고 이 파츠도 함께일 때</b>에 조건을 더하면 돼요.</li>
           <li><b>적용 전 확인 · 잠금</b> — 도트 편집에서 적용할 때 <b>다른 조합</b>(특히 조합표에서 ✓ 표시한 조합)의 그림이 바뀌면, 바뀌는 조합을 전·후 그림으로 먼저 보여 줘요. ✓ 조합은 🔒 잠금으로 보고 기본으로 체크가 빠져 있어요.
             체크를 뺀 조합은 그 버전의 제외 목록에 '조합'으로 들어가요. 1버전 그림 자체를 고친 경우는 모든 조합에 반영돼서 제외할 수 없어요.</li>
@@ -471,10 +471,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261224f"></script>
-  <script src="js/zip.js?v=20261224f"></script>
-  <script src="js/store.js?v=20261224f"></script>
-  <script src="js/sample.js?v=20261224f"></script>
-  <script src="js/app.js?v=20261224f"></script>
+  <script src="js/gif.js?v=20261224g"></script>
+  <script src="js/zip.js?v=20261224g"></script>
+  <script src="js/store.js?v=20261224g"></script>
+  <script src="js/sample.js?v=20261224g"></script>
+  <script src="js/app.js?v=20261224g"></script>
 </body>
 </html>

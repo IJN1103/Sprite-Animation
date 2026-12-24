@@ -3420,13 +3420,19 @@
     }
     $('#pxVers').innerHTML = `<div class="pix-tabs">${tabs}
       ${others.length ? '<button type="button" class="sm" id="pxAltAdd" title="지금 그림을 복사해서, 특정 파츠와 함께 쓰일 때만 쓰는 버전을 만들어요">+ 버전 추가</button>' : ''}
-      ${comboCtxFor(c.p).length ? `<button type="button" class="sm primary" id="pxComboAdd" title="조합표에서 고른 조합(지금 모양)에서만 쓰는 버전을 만들어요. 다른 조합에는 영향이 없어요">🧩 이 조합 전용 버전 <small>${esc(comboCtxFor(c.p).map(exLabel).join(' + '))}</small></button>` : ''}</div>${cond}`;
+      ${comboCtxFor(c.p).length ? `<button type="button" class="sm primary" id="pxComboAdd" title="조합표에서 고른 파츠들의 '지금 모양' 조합에서만 쓰는 버전을 만들어요 (이미 있으면 그 버전으로 이동). 다른 조합에는 영향이 없어요">🧩 지금 조합 전용 버전 <small>${esc(comboCtxFor(c.p).map(exLabel).join(' + '))}</small></button>` : ''}</div>${cond}`;
   }
   /** 조합표에서 고른 조합이 아직 화면에 그대로 있으면, 편집 중인 파츠를 뺀 나머지 조건 */
+  // 조합 파츠 = 조합표에서 고른 가로·세로·함께 볼 파츠(저장됨). 없으면 이 칸 버전 조건에 나오는 파츠. 모양은 '지금' 모양
   function comboCtxFor(p) {
-    const cx = ui.comboCtx;
-    if (!cx || !cx.every(x => { const q = getPart(x.part); return q && q.active === x.v; })) return [];
-    return cx.filter(x => x.part !== p.id);
+    const ax = P.settings.cbAxes || {};
+    let ids = [ax.row, ax.col, ax.page].filter(id => id && getPart(id));
+    if (!ids.length && PX.cell) {
+      const set = new Set();
+      PX.vers.slice(1).forEach(x => [x.alt, ...(x.alt.with || [])].forEach(y => set.add(y.part)));
+      ids = [...set].filter(id => getPart(id) && getPart(id).variants.length > 1);
+    }
+    return [...new Set(ids)].filter(id => id !== p.id).map(id => ({ part: id, v: getPart(id).active }));
   }
   $('#pxVers').addEventListener('click', e => {
     const t = e.target.closest('[data-ver]');
@@ -3434,6 +3440,11 @@
     const combo = e.target.closest('#pxComboAdd');
     if (e.target.closest('#pxAltAdd') || combo) {
       const c = PX.cell, q = P.parts.find(o => o !== c.p), cx = combo ? comboCtxFor(c.p) : [];
+      if (cx.length) {
+        const k = altKey({ part: cx[0].part, v: cx[0].v, with: cx.slice(1) });
+        const at = PX.vers.findIndex((x, i) => i && altKey(x.alt) === k);
+        if (at > 0) { pxUseVer(at); toast(`'${altLabel(PX.vers[at].alt)}' 조합 전용 버전이 이미 있어서 그 버전으로 옮겼어요`, 3500); return; }
+      }
       PX.vers[PX.cur].img = PX.img;
       const src = PX.vers[PX.cur].img;
       const alt = cx.length ? { part: cx[0].part, v: cx[0].v, with: cx.slice(1).map(x => ({ ...x })) } : { part: q.id, v: 0, with: [] };
@@ -3862,6 +3873,7 @@
   }
   function openCombo() {
     const mp = multiParts();
+    const ax = P.settings.cbAxes; if (ax && !CB.row) Object.assign(CB, { row: ax.row, col: ax.col, page: ax.page || '', pageV: ax.pageV || 0 });
     if (mp.length < 2) { toast('모양이 2개 이상인 파츠가 2개 이상 있어야 조합표를 쓸 수 있어요'); return; }
     if (!getPart(CB.row) || getPart(CB.row).variants.length < 2) CB.row = mp[0].id;
     if (!getPart(CB.col) || getPart(CB.col).variants.length < 2 || CB.col === CB.row) CB.col = mp.find(p => p.id !== CB.row).id;
@@ -3869,8 +3881,10 @@
     if (!getState(CB.sid)) CB.sid = 'base';
     CB.sid = ui.stateId; CB.fi = 0;
     comboDlg.showModal();
-    cbControls(); cbRender();
+    cbControls(); cbRender(); cbSaveAxes();
   }
+  // 도트 편집의 '이 조합 전용 버전'이 어느 파츠로 조합을 만들지 기억
+  function cbSaveAxes() { P.settings.cbAxes = { row: CB.row, col: CB.col, page: CB.page || '', pageV: CB.pageV }; scheduleSave(); }
   function cbControls() {
     const mp = multiParts(), opt = (id, ex) => mp.filter(p => !ex.includes(p.id)).map(p => `<option value="${p.id}"${p.id === id ? ' selected' : ''}>${esc(p.name)} (${p.variants.length})</option>`).join('');
     $('#cbRow').innerHTML = opt(CB.row, [CB.col]);
@@ -3963,7 +3977,7 @@
     else if (t.id === 'cbDir') CB.dir = t.value;
     else if (t.id === 'cbFrame') CB.fi = +t.value;
     else return;
-    cbControls(); cbRender();
+    cbControls(); cbRender(); cbSaveAxes();
   });
   comboDlg.addEventListener('input', e => {
     if (e.target.id !== 'cbNote' || !CB.sel) return;
@@ -3977,7 +3991,7 @@
   let cbLast = {};
   comboDlg.addEventListener('click', e => {
     const t = e.target;
-    const pv = t.closest('[data-pv]'); if (pv) { CB.pageV = +pv.dataset.pv; cbControls(); cbRender(); return; }
+    const pv = t.closest('[data-pv]'); if (pv) { CB.pageV = +pv.dataset.pv; cbControls(); cbRender(); cbSaveAxes(); return; }
     const cell = t.closest('.cb-cell');
     if (cell) {
       const now = Date.now();
