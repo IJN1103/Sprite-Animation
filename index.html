@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261224d">
+  <link rel="stylesheet" href="css/style.css?v=20261224e">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -329,6 +329,9 @@
         <ul>
           <li>재생 줄의 <b>🧩 조합표</b>를 누르면, 모양이 여러 개인 파츠 두 개(예: 옆머리 × 뒷머리)의 모든 조합이 표로 펼쳐져요. <b>함께 볼 파츠</b>(예: 헤어)를 고르면 그 모양별로 표를 넘겨 봐요.</li>
           <li>칸을 누르고 <kbd>1</kbd> 자연스러움 ✓ / <kbd>2</kbd> 어색함 ✗ / <kbd>0</kbd> 지우기, 메모도 남겨요. <kbd>N</kbd>은 다음 안 본 조합, 방향키로 칸 이동. 애니·방향(4방향 모두)·프레임을 바꿔 볼 수 있어요.</li>
+          <li><b>조합 전용 버전</b> — 조합표에서 칸을 더블클릭한 뒤 도트 편집을 열면 <b>🧩 이 조합 전용 버전</b> 버튼이 생겨요. 그 조합(예: 옆머리 1번 + 뒷머리 2번)일 때만 쓰는 버전이라 다른 조합에는 영향이 없어요.
+            직접 만들 때는 2버전 조건의 <b>그리고 이 파츠도 함께일 때</b>에 조건을 더하면 돼요.</li>
+          <li><b>구체적인 조건 우선</b> — 한 칸에 버전이 여러 개고 조건이 동시에 맞으면, 목록 순서가 아니라 <b>더 구체적인 조건</b>이 이겨요: 조합 전용 &gt; 특정 모양 &gt; 모든 모양.</li>
           <li>칸을 더블클릭(또는 '이 조합으로 편집 화면 보기')하면 그 조합으로 모양을 바꾸고 창을 닫아요. 판정·메모는 프로젝트에 저장되고 공유 패키지에도 들어가요.</li>
         </ul>
         <h3>한 화면에서 편집</h3>
@@ -457,10 +460,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261224d"></script>
-  <script src="js/zip.js?v=20261224d"></script>
-  <script src="js/store.js?v=20261224d"></script>
-  <script src="js/sample.js?v=20261224d"></script>
-  <script src="js/app.js?v=20261224d"></script>
+  <script src="js/gif.js?v=20261224e"></script>
+  <script src="js/zip.js?v=20261224e"></script>
+  <script src="js/store.js?v=20261224e"></script>
+  <script src="js/sample.js?v=20261224e"></script>
+  <script src="js/app.js?v=20261224e"></script>
 </body>
 </html>

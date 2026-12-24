@@ -605,3 +605,4 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .cb-btns button.on.ok{background:#2fae62;color:#fff;border-color:#2fae62}
 .cb-btns button.on.bad{background:#e04848;color:#fff;border-color:#e04848}
 .cb-side textarea{width:100%;resize:vertical;font:inherit}
+.w-chip{background:#e8f6ee;border-color:#9fd9b6}

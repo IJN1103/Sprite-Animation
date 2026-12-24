@@ -249,8 +249,11 @@
   // 조건 파츠가 이 방향에서 순서 예외로 옮겨졌고, 그 예외에서 이 파츠는 1버전을 쓰라고 정했으면 조건 무시
   // 제외(ex): 이 중 하나라도 최종본에 쓰이고 있으면 조건이 맞아도 이 버전은 안 씀
   const exHit = a => (a.ex || []).some(x => { const q = getPart(x.part); return q && shown(q) && (!x.v || q.active === x.v); });
-  const altMet = (a, part, dir) => { const q = getPart(a.part); if (!(q && shown(q) && (!a.v || q.active === a.v)) || exHit(a)) return false;
-    return !(part && dir && liveRules(q).some(r => ruleOn(q, r) && r.dirs.includes(dir) && r.alt && r.alt[part.id] === 'v1')); };
+  const altScore = a => [a, ...(a.with || [])].reduce((n, x) => n + (x.v ? 2 : 1), 0);
+  // 그리고(with): 함께 맞아야 하는 조건들 (조합 전용 버전)
+  const condOn = x => { const q = getPart(x.part); return !!(q && shown(q) && (!x.v || q.active === x.v)); };
+  const altMet = (a, part, dir) => { if (!condOn(a) || !(a.with || []).every(condOn) || exHit(a)) return false;
+    return !(part && dir && [a, ...(a.with || [])].some(x => { const q = getPart(x.part); return liveRules(q).some(r => ruleOn(q, r) && r.dirs.includes(dir) && r.alt && r.alt[part.id] === 'v1'); })); };
   /** 이 파츠의 r(partFrames 결과) k번 프레임에 쓸 2버전 그림 id (없으면 null) */
   function altFor(part, sid, dir, r, k) {
     const v = activeV(part);
@@ -261,7 +264,9 @@
     let list = altsOf(v, s0, d0, k);
     // 자동으로 붙은 기본 이미지(애니 1번·템플릿 자동 칸)는 따로 정한 게 없으면 기본(정지) 칸의 2버전을 따름
     if (!list.length && s0 !== 'base') { const b = baseOf(part, dir); if (b && r.ids[k] === b.id) list = altsOf(v, 'base', b.dir, 0); }
-    const a = list.find(x => altMet(x, part, dir));
+    // 조건이 여러 개 맞으면 더 구체적인 버전이 이김 (조합 전용 > 특정 모양 > 모든 모양), 같으면 앞에 있는 것
+    let a = null, best = -1;
+    for (const x of list) { if (!altMet(x, part, dir)) continue; const sc = altScore(x); if (sc > best) { best = sc; a = x; } }
     return a && P.images[a.img] ? a.img : null;
   }
   function partFrames(part, sid, dir, depth = 0) {
@@ -1881,7 +1886,7 @@
   }
   /** 이 파츠(모양 v)를 조건으로 쓰는 2버전이 있는 파츠들 */
   function altUsersOf(p, v) {
-    return P.parts.filter(q => q !== p && q.variants.some(x => Object.values(x.alts || {}).some(ds => Object.values(ds).some(fr => Object.values(fr).some(l => l.some(a => a.part === p.id && (!v || !a.v || a.v === v)))))));
+    return P.parts.filter(q => q !== p && q.variants.some(x => Object.values(x.alts || {}).some(ds => Object.values(ds).some(fr => Object.values(fr).some(l => l.some(a => [a, ...(a.with || [])].some(x => x.part === p.id && (!v || !x.v || x.v === v))))))));
   }
   // 레이어 우클릭 → 순서 예외 창
   const orDlg = $('#orDlg');
@@ -2971,7 +2976,7 @@
         conditional_versions: p.variants.flatMap(v => Object.entries(v.alts || {}).flatMap(([sid, ds]) => Object.entries(ds).flatMap(([d, fr]) => Object.entries(fr).map(([i, list]) => ({
           shape: v.num, animation: getState(sid) ? getState(sid).name : sid, direction: d, frame: +i + 1,
           versions: list.filter(a => getPart(a.part)).map((a, k) => ({ version: k + 2, image: imgPath[a.img] || null, when_used_with: getPart(a.part).name, when_shape: a.v || 'all',
-            sentence: `${p.name} 모양 ${v.num}의 ${getState(sid) ? getState(sid).name : sid} ${DIR_KO[d]} ${+i + 1}번 그림은 ${getPart(a.part).name}${a.v ? ' 모양 ' + a.v : ''}와(과) 함께 쓰일 때 ${k + 2}버전(${imgPath[a.img] || '?'})으로 바뀜${liveEx(a).length ? ` (단, ${liveEx(a).map(exLabel).join('·')}을(를) 쓸 때는 제외)` : ''}`, except_when_used: liveEx(a).map(x => ({ part: getPart(x.part).name, shape: x.v || 'all' })) }))
+            sentence: `${p.name} 모양 ${v.num}의 ${getState(sid) ? getState(sid).name : sid} ${DIR_KO[d]} ${+i + 1}번 그림은 ${altLabel({ part: a.part, v: a.v, with: a.with })}와(과) 함께 쓰일 때 ${k + 2}버전(${imgPath[a.img] || '?'})으로 바뀜${liveEx(a).length ? ` (단, ${liveEx(a).map(exLabel).join('·')}을(를) 쓸 때는 제외)` : ''}`, except_when_used: liveEx(a).map(x => ({ part: getPart(x.part).name, shape: x.v || 'all' })), also_requires: liveWith(a).map(x => ({ part: getPart(x.part).name, shape: x.v || 'all' })), priority: altScore(a) }))
         }))))).filter(x => x.versions.length),
         layer_order_exceptions: liveRules(p).map(r => ({ shapes: r.v ? r.v : 'all', directions: r.dirs, position: r.pos, relative_to: absPos(r) ? null : getPart(r.target).name, use_version1_for: Object.keys(r.alt || {}).filter(k => r.alt[k] === 'v1' && getPart(k)).map(k => getPart(k).name), note: r.note || null, active_now: ruleOn(p, r), sentence: ruleText(p, r) })) });
     });
@@ -3297,7 +3302,7 @@
     for (const a of altsOf(activeV(p), sid, dir, fi)) {
       const ai = getImg(a.img) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = (P.images[a.img] || {}).data || ''; });
       if (!a.g) a.g = 'g_' + uid(); // 예전 버전엔 묶음 id가 없음
-      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0, ex: (a.ex || []).map(x => ({ ...x })), g: a.g, anims: altAnimsWith(p, a.g, sid) }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
+      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0, ex: (a.ex || []).map(x => ({ ...x })), with: (a.with || []).map(x => ({ ...x })), g: a.g, anims: altAnimsWith(p, a.g, sid) }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
     }
     PX.altsChanged = false;
     PX.oldGroups = PX.vers.slice(1).map(x => x.alt.g);
@@ -3380,7 +3385,10 @@
   }
   const exLabel = x => { const q = getPart(x.part); return q ? `${q.name}${x.v ? ' ' + x.v + '번' : '(모든 모양)'}` : ''; };
   const liveEx = a => (a.ex || []).filter(x => getPart(x.part));
-  const altLabel = a => { const q = getPart(a.part); if (!q) return '조건 없음'; const ex = liveEx(a); return `${q.name}${a.v ? ' 모양 ' + a.v : ''}${ex.length ? ` (제외 ${ex.map(exLabel).join('·')})` : ''}`; };
+  const liveWith = a => (a.with || []).filter(x => getPart(x.part));
+  const altLabel = a => { const q = getPart(a.part); if (!q) return '조건 없음'; const ex = liveEx(a), w = liveWith(a);
+    return `${q.name}${a.v ? ' ' + a.v + '번' : ''}${w.map(x => ' + ' + exLabel(x)).join('')}${ex.length ? ` (제외 ${ex.map(exLabel).join('·')})` : ''}`; };
+  const altKey = a => [`${a.part}:${a.v || 0}`, ...liveWith(a).map(x => `${x.part}:${x.v || 0}`).sort()].join('&');
   function pxVersUI() {
     const c = PX.cell, others = P.parts.filter(q => q !== c.p);
     const ver = PX.vers[PX.cur];
@@ -3392,6 +3400,11 @@
         <select id="pxAltPart" aria-label="함께 쓰는 파츠">${others.map(o => `<option value="${o.id}"${o.id === ver.alt.part ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="pxAltV" aria-label="모양">${[`<option value="0">모든 모양</option>`, ...(q ? q.variants : []).map(x => `<option value="${x.num}"${x.num === ver.alt.v ? ' selected' : ''}>모양 ${x.num}</option>`)].join('')}</select>
         <button type="button" class="sm danger" id="pxAltDel">이 버전 삭제</button>
+        <div class="pix-ex"><span>그리고 이 파츠도 함께일 때 (조합 전용):</span>
+          ${liveWith(ver.alt).map((x, k) => `<span class="hr-chip w-chip">+ ${esc(exLabel(x))}<button type="button" data-wdel="${k}" aria-label="${esc(exLabel(x))} 조건 삭제">×</button></span>`).join('') || '<em>없음</em>'}
+          <select id="pxAltWith" aria-label="함께 맞아야 하는 조건 추가"><option value="">+ 조건 추가</option>
+            ${P.parts.filter(o => o !== c.p && o.id !== ver.alt.part && !liveWith(ver.alt).some(x => x.part === o.id)).map(o => `<optgroup label="${esc(o.name)}"><option value="${o.id}|0">${esc(o.name)} 모든 모양</option>${o.variants.map(x => `<option value="${o.id}|${x.num}">${esc(o.name)} ${x.num}번</option>`).join('')}</optgroup>`).join('')}
+          </select></div>
         <div class="pix-ex"><span>단, 이 파츠를 쓸 때는 제외 (1버전 사용):</span>
           ${liveEx(ver.alt).map((x, k) => `<span class="hr-chip">${esc(exLabel(x))}<button type="button" data-exdel="${k}" aria-label="${esc(exLabel(x))} 제외 삭제">×</button></span>`).join('') || '<em>없음</em>'}
           <select id="pxAltEx" aria-label="제외할 파츠·모양 추가"><option value="">+ 제외 추가</option>
@@ -3404,21 +3417,32 @@
         </div></div>`;
     }
     $('#pxVers').innerHTML = `<div class="pix-tabs">${tabs}
-      ${others.length ? '<button type="button" class="sm" id="pxAltAdd" title="지금 그림을 복사해서, 특정 파츠와 함께 쓰일 때만 쓰는 버전을 만들어요">+ 버전 추가</button>' : ''}</div>${cond}`;
+      ${others.length ? '<button type="button" class="sm" id="pxAltAdd" title="지금 그림을 복사해서, 특정 파츠와 함께 쓰일 때만 쓰는 버전을 만들어요">+ 버전 추가</button>' : ''}
+      ${comboCtxFor(c.p).length ? `<button type="button" class="sm primary" id="pxComboAdd" title="조합표에서 고른 조합(지금 모양)에서만 쓰는 버전을 만들어요. 다른 조합에는 영향이 없어요">🧩 이 조합 전용 버전 <small>${esc(comboCtxFor(c.p).map(exLabel).join(' + '))}</small></button>` : ''}</div>${cond}`;
+  }
+  /** 조합표에서 고른 조합이 아직 화면에 그대로 있으면, 편집 중인 파츠를 뺀 나머지 조건 */
+  function comboCtxFor(p) {
+    const cx = ui.comboCtx;
+    if (!cx || !cx.every(x => { const q = getPart(x.part); return q && q.active === x.v; })) return [];
+    return cx.filter(x => x.part !== p.id);
   }
   $('#pxVers').addEventListener('click', e => {
     const t = e.target.closest('[data-ver]');
     if (t) { pxUseVer(+t.dataset.ver); return; }
-    if (e.target.closest('#pxAltAdd')) {
-      const c = PX.cell, q = P.parts.find(o => o !== c.p);
+    const combo = e.target.closest('#pxComboAdd');
+    if (e.target.closest('#pxAltAdd') || combo) {
+      const c = PX.cell, q = P.parts.find(o => o !== c.p), cx = combo ? comboCtxFor(c.p) : [];
       PX.vers[PX.cur].img = PX.img;
       const src = PX.vers[PX.cur].img;
-      PX.vers.push({ alt: { part: q.id, v: 0, ex: [], g: 'g_' + uid(), anims: new Set() }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
+      const alt = cx.length ? { part: cx[0].part, v: cx[0].v, with: cx.slice(1).map(x => ({ ...x })) } : { part: q.id, v: 0, with: [] };
+      PX.vers.push({ alt: { ...alt, ex: [], g: 'g_' + uid(), anims: new Set() }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
       PX.altsChanged = true; PX.dirty = true;
       pxUseVer(PX.vers.length - 1);
-      toast('지금 그림을 복사해 새 버전을 만들었어요. 위에서 함께 쓰는 파츠를 고르고 그려 주세요', 4500);
+      toast(cx.length ? `'${altLabel(alt)}' 조합에서만 쓰는 버전을 만들었어요. 다른 조합에는 영향이 없어요` : '지금 그림을 복사해 새 버전을 만들었어요. 위에서 함께 쓰는 파츠를 고르고 그려 주세요', 4500);
       return;
     }
+    const wd = e.target.closest('[data-wdel]');
+    if (wd) { const ver = PX.vers[PX.cur]; ver.alt.with = liveWith(ver.alt); ver.alt.with.splice(+wd.dataset.wdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
     const xd = e.target.closest('[data-exdel]');
     if (xd) { const ver = PX.vers[PX.cur]; ver.alt.ex = liveEx(ver.alt); ver.alt.ex.splice(+xd.dataset.exdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
     if (e.target.closest('#pxAltDel')) {
@@ -3432,6 +3456,8 @@
     if (!ver.alt) return;
     if (e.target.id === 'pxAltPart') { ver.alt.part = e.target.value; ver.alt.v = 0; }
     if (e.target.id === 'pxAltV') { ver.alt.v = +e.target.value; }
+    if (e.target.id === 'pxAltWith') { if (!e.target.value) return; const [part, n] = e.target.value.split('|'); ver.alt.with = [...liveWith(ver.alt), { part, v: +n }]; }
+    if (e.target.id === 'pxAltPart') ver.alt.with = liveWith(ver.alt).filter(x => x.part !== e.target.value);
     if (e.target.id === 'pxAltEx') { if (!e.target.value) return; const [part, n] = e.target.value.split('|'); ver.alt.ex = [...liveEx(ver.alt), { part, v: +n }]; }
     if (e.target.name === 'pxAltAnim') { if (e.target.checked) ver.alt.anims.add(e.target.value); else ver.alt.anims.delete(e.target.value); }
     PX.altsChanged = true; PX.dirty = true;
@@ -3709,7 +3735,7 @@
       if (PX.vers[0].dirty) rec = await pxMakeRec(0);
       for (let i = 1; i < PX.vers.length; i++) altRecs.push(PX.vers[i].dirty || !PX.vers[i].src ? await pxMakeRec(i) : null);
     } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
-    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
+    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), with: liveWith(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
     const groups = PX.vers.slice(1).map(x => x.alt);
     const report = [];
     // 다른 애니에서 자동으로 걸린 사본(직접 다듬은 칸이 아님): 표시가 있거나, 이 칸의 예전 그림을 그대로 쓰는 것
@@ -3753,7 +3779,7 @@
           if (!on) continue;
           const entry = altList.find(x => x.g === a.g);
           // 그 칸에 따로 만들어 둔 같은 조건의 다른 버전은 이걸로 바꿈 (앞에 있는 버전이 먼저 쓰여서, 남겨 두면 새 설정이 안 보임)
-          const same = x => x.g !== entry.g && x.part === entry.part && (x.v || 0) === (entry.v || 0);
+          const same = x => x.g !== entry.g && altKey(x) === altKey(entry);
           const put = (d, k, img) => setAlts(v, s2.id, d, k, [...altsOf(v, s2.id, d, k).filter(x => !same(x)), { ...entry, img, from: true }]);
           let n = 0;
           for (const { d, k } of cells) { if (hasOwn(s2.id, d, k, a.g)) continue; put(d, k, entry.img); n++; }
@@ -3902,6 +3928,7 @@
   function cbShow(key) {
     const list = key.split('|').map(t => { const [part, v] = t.split(':'); return { part, v: +v }; });
     mutate(() => { list.forEach(x => { const q = getPart(x.part); if (q && q.variants.some(y => y.num === x.v)) q.active = x.v; }); });
+    ui.comboCtx = list; // 도트 편집에서 '이 조합 전용 버전'에 씀
     ui.stateId = CB.sid; comboDlg.close(); renderStates(); renderEditor();
     toast(`${comboName(key)} 조합으로 바꿨어요 (Ctrl+Z로 원래 모양으로)`, 4000);
   }
