@@ -249,7 +249,9 @@
   // 조건 파츠가 이 방향에서 순서 예외로 옮겨졌고, 그 예외에서 이 파츠는 1버전을 쓰라고 정했으면 조건 무시
   // 제외(ex): 이 중 하나라도 최종본에 쓰이고 있으면 조건이 맞아도 이 버전은 안 씀
   // 제외 항목에 with가 있으면 '그 조합일 때만' 제외
-  const exHit = a => (a.ex || []).some(x => condOn(x) && (x.with || []).every(condOn));
+  // 버전 자기 조건과 겹치는 제외(예: '뒷머리 2번' 버전에 '뒷머리 2번' 제외)는 버전을 아예 꺼 버리니 무시
+  const exSelf = (a, x) => [x, ...(x.with || [])].every(y => [a, ...(a.with || [])].some(c => c.part === y.part && (!y.v || y.v === (c.v || 0))));
+  const exHit = a => (a.ex || []).some(x => !exSelf(a, x) && condOn(x) && (x.with || []).every(condOn));
   const altScore = a => [a, ...(a.with || [])].reduce((n, x) => n + (x.v ? 2 : 1), 0);
   // 그리고(with): 함께 맞아야 하는 조건들 (조합 전용 버전)
   const condOn = x => { const q = getPart(x.part); return !!(q && shown(q) && (!x.v || q.active === x.v)); };
@@ -3386,7 +3388,7 @@
   }
   const exOne = x => { const q = getPart(x.part); return q ? `${q.name}${x.v ? ' ' + x.v + '번' : '(모든 모양)'}` : ''; };
   const exLabel = x => [x, ...(x.with || [])].map(exOne).filter(Boolean).join(' + ');
-  const liveEx = a => (a.ex || []).filter(x => getPart(x.part));
+  const liveEx = a => (a.ex || []).filter(x => getPart(x.part) && !exSelf(a, x));
   const liveWith = a => (a.with || []).filter(x => getPart(x.part));
   const altLabel = a => { const q = getPart(a.part); if (!q) return '조건 없음'; const ex = liveEx(a), w = liveWith(a);
     return `${q.name}${a.v ? ' ' + a.v + '번' : ''}${w.map(x => ' + ' + exLabel(x)).join('')}${ex.length ? ` (제외 ${ex.map(exLabel).join('·')})` : ''}`; };
@@ -3455,9 +3457,9 @@
       return;
     }
     const wd = e.target.closest('[data-wdel]');
-    if (wd) { const ver = PX.vers[PX.cur]; ver.alt.with = liveWith(ver.alt); ver.alt.with.splice(+wd.dataset.wdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
+    if (wd) { const ver = PX.vers[PX.cur]; ver.touched = true; ver.alt.with = liveWith(ver.alt); ver.alt.with.splice(+wd.dataset.wdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
     const xd = e.target.closest('[data-exdel]');
-    if (xd) { const ver = PX.vers[PX.cur]; ver.alt.ex = liveEx(ver.alt); ver.alt.ex.splice(+xd.dataset.exdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
+    if (xd) { const ver = PX.vers[PX.cur]; ver.touched = true; ver.alt.ex = liveEx(ver.alt); ver.alt.ex.splice(+xd.dataset.exdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
     if (e.target.closest('#pxAltDel')) {
       if (!confirm(`${PX.cur + 1}버전을 지울까요?`)) return;
       PX.vers.splice(PX.cur, 1); PX.altsChanged = true; PX.dirty = true;
@@ -3473,7 +3475,7 @@
     if (e.target.id === 'pxAltPart') ver.alt.with = liveWith(ver.alt).filter(x => x.part !== e.target.value);
     if (e.target.id === 'pxAltEx') { if (!e.target.value) return; const [part, n] = e.target.value.split('|'); ver.alt.ex = [...liveEx(ver.alt), { part, v: +n }]; }
     if (e.target.name === 'pxAltAnim') { if (e.target.checked) ver.alt.anims.add(e.target.value); else ver.alt.anims.delete(e.target.value); }
-    PX.altsChanged = true; PX.dirty = true;
+    ver.touched = true; PX.altsChanged = true; PX.dirty = true;
     pxVersUI();
   });
   function pxFit() {
@@ -3751,6 +3753,8 @@
     } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
     const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0, ...(y.with && y.with.length ? { with: y.with.map(w => ({ part: w.part, v: w.v || 0 })) } : {}) })), with: liveWith(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
     const groups = PX.vers.slice(1).map(x => x.alt);
+    // 다른 칸에 다시 퍼뜨리는 건 이번에 고친(그림·조건·애니 체크) 버전만. 손대지 않은 버전은 다른 칸에 따로 만든 버전을 덮지 않게
+    const touchedG = new Set(PX.vers.slice(1).filter(x => x.dirty || x.touched).map(x => x.alt.g));
     const report = [];
     // 다른 애니에서 자동으로 걸린 사본(직접 다듬은 칸이 아님): 표시가 있거나, 이 칸의 예전 그림을 그대로 쓰는 것
     const srcOf = {}; PX.vers.slice(1).forEach(x => { srcOf[x.alt.g] = x.src; });
@@ -3761,6 +3765,7 @@
     try {
       for (let i = 1; i < PX.vers.length; i++) {
         const x = PX.vers[i], a = x.alt;
+        if (!touchedG.has(a.g)) continue;
         for (const s2 of P.states) {
           if (s2.id === sid || !a.anims.has(s2.id) || sameImageCells(p, s2.id, c.id, dir).length) continue;
           const r = partFrames(p, s2.id, dir), k = isStill(s2.id) ? 0 : fi;
@@ -3787,6 +3792,7 @@
         const cur = s2.id === sid;
         const cells = cur || groups.some(a => a.anims.has(s2.id)) ? sameImageCells(p, s2.id, c.id, dir).filter(x => !(cur && x.d === dir && x.k === fi)) : [];
         for (const a of groups) {
+          if (!touchedG.has(a.g)) continue;
           const on = cur || a.anims.has(s2.id);
           // 체크한 애니: 자동 사본만 새로 만들고, 그 칸에서 직접 다듬은 버전은 남김 / 체크 뺀 애니: 모두 정리
           removeAltGroup(v, s2.id, a.g, cur ? here : null, on ? isCopy : null);
@@ -4024,7 +4030,7 @@
     const out = {};
     for (const st of P.states) for (const d of DIRS) {
       const r = partFrames(p, st.id, d);
-      r.ids.forEach((id, k) => { out[`${st.id}|${d}|${k}`] = altFor(p, st.id, d, r, k) || id; });
+      r.ids.forEach((id, k) => { const x = altFor(p, st.id, d, r, k) || id; out[`${st.id}|${d}|${k}`] = hashOfId(x) || x; });
     }
     return out;
   }
@@ -4063,7 +4069,7 @@
       const keys = Object.keys({ ...x.before, ...after }).filter(k => x.before[k] !== after[k]);
       if (!keys.length) continue;
       // 그 칸들이 2버전 때문에 바뀐 것인지 (1버전 자체를 고친 것이면 제외로 막을 수 없음)
-      const viaAlt = withShapes(x.list, () => keys.some(k => { const [sid, d, kk] = k.split('|'); const r = partFrames(p, sid, d); return r.ids[+kk] !== after[k]; }));
+      const viaAlt = withShapes(x.list, () => keys.some(k => { const [sid, d, kk] = k.split('|'); const r = partFrames(p, sid, d), id = r.ids[+kk]; return (hashOfId(id) || id) !== after[k]; }));
       out.push({ ...x, keys, viaAlt, thumbA: impThumb(x.list, { ...imp.c, p }) });
     }
     return out;
@@ -4104,7 +4110,7 @@
       const exItem = { part: rest[0].part, v: rest[0].v, ...(rest.length > 1 ? { with: rest.slice(1).map(y => ({ ...y })) } : {}) };
       for (const ver of PX.vers.slice(1)) {
         const hit = withShapes(x.list, () => condOn(ver.alt) && (ver.alt.with || []).every(condOn));
-        if (hit && !(ver.alt.ex || []).some(e => exLabel(e) === exLabel(exItem))) ver.alt.ex = [...(ver.alt.ex || []), exItem];
+        if (hit && !exSelf(ver.alt, exItem) && !(ver.alt.ex || []).some(e => exLabel(e) === exLabel(exItem))) { ver.alt.ex = [...(ver.alt.ex || []), exItem]; ver.touched = true; }
       }
     }
   }
