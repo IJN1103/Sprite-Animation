@@ -248,7 +248,8 @@
   }
   // 조건 파츠가 이 방향에서 순서 예외로 옮겨졌고, 그 예외에서 이 파츠는 1버전을 쓰라고 정했으면 조건 무시
   // 제외(ex): 이 중 하나라도 최종본에 쓰이고 있으면 조건이 맞아도 이 버전은 안 씀
-  const exHit = a => (a.ex || []).some(x => { const q = getPart(x.part); return q && shown(q) && (!x.v || q.active === x.v); });
+  // 제외 항목에 with가 있으면 '그 조합일 때만' 제외
+  const exHit = a => (a.ex || []).some(x => condOn(x) && (x.with || []).every(condOn));
   const altScore = a => [a, ...(a.with || [])].reduce((n, x) => n + (x.v ? 2 : 1), 0);
   // 그리고(with): 함께 맞아야 하는 조건들 (조합 전용 버전)
   const condOn = x => { const q = getPart(x.part); return !!(q && shown(q) && (!x.v || q.active === x.v)); };
@@ -3383,7 +3384,8 @@
     if (PX.work.width !== PX.img.width || PX.work.height !== PX.img.height) { PX.work.width = PX.img.width; PX.work.height = PX.img.height; }
     if (!quiet) { pxVersUI(); pxRender(); pxPalettes(); }
   }
-  const exLabel = x => { const q = getPart(x.part); return q ? `${q.name}${x.v ? ' ' + x.v + '번' : '(모든 모양)'}` : ''; };
+  const exOne = x => { const q = getPart(x.part); return q ? `${q.name}${x.v ? ' ' + x.v + '번' : '(모든 모양)'}` : ''; };
+  const exLabel = x => [x, ...(x.with || [])].map(exOne).filter(Boolean).join(' + ');
   const liveEx = a => (a.ex || []).filter(x => getPart(x.part));
   const liveWith = a => (a.with || []).filter(x => getPart(x.part));
   const altLabel = a => { const q = getPart(a.part); if (!q) return '조건 없음'; const ex = liveEx(a), w = liveWith(a);
@@ -3730,12 +3732,13 @@
   async function pxApply() {
     if (!PX.dirty) { pxClose(true); return; }
     const c = PX.cell, p = c.p, v = activeV(p), { sid, dir, fi } = c;
+    const impact = PX.skipImpact ? null : impactBefore(c);
     let rec = null, altRecs = [];
     try {
       if (PX.vers[0].dirty) rec = await pxMakeRec(0);
       for (let i = 1; i < PX.vers.length; i++) altRecs.push(PX.vers[i].dirty || !PX.vers[i].src ? await pxMakeRec(i) : null);
     } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
-    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), with: liveWith(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
+    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0, ...(y.with && y.with.length ? { with: y.with.map(w => ({ part: w.part, v: w.v || 0 })) } : {}) })), with: liveWith(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
     const groups = PX.vers.slice(1).map(x => x.alt);
     const report = [];
     // 다른 애니에서 자동으로 걸린 사본(직접 다듬은 칸이 아님): 표시가 있거나, 이 칸의 예전 그림을 그대로 쓰는 것
@@ -3804,6 +3807,24 @@
       // 1번 자리에 기본 이미지가 다시 붙지 않게
       if (fi === 0 && baseFirst(p, sid, dir, arr)) setNoBase(v, sid, dir, true);
     });
+    // 영향 확인: 다른 조합(특히 ✓ 확인한 조합)이 바뀌면 먼저 보여 주고 고르게
+    if (impact) {
+      const ch = impactAfter(impact);
+      const cur = comboKey(impact.cands.find(x => x.current) ? impact.cands.find(x => x.current).list : []);
+      if (ch.some(x => x.locked) || ch.filter(x => x.key !== cur).length) {
+        const ans = await askImpact(ch);
+        if (ans !== 'keep') {
+          quietUndo();
+          PX.cell = pixCell(getPart(p.id), sid, dir, fi) || PX.cell;
+          if (ans === 'cancel') { toast('적용을 취소했어요. 계속 편집할 수 있어요', 3000); return; }
+          addComboExclusions(ans.exclude);
+          PX.skipImpact = true; PX.altsChanged = true;
+          try { await pxApply(); } finally { PX.skipImpact = false; }
+          toast(`조합 ${ans.exclude.length}개는 이 버전에서 제외하고 적용했어요 (Ctrl+Z로 되돌리기)`, 5000);
+          return;
+        }
+      }
+    }
     PX.dirty = false;
     pxClose(true);
     const nAlt = altList.length;
@@ -3981,6 +4002,99 @@
     else return;
     e.preventDefault(); e.stopPropagation();
   });
+
+
+  // ── 적용 전 영향 확인 (3단계) ─────────────────────────────
+  /** 이 파츠가 각 애니·방향·프레임에서 실제로 쓰는 그림 id 목록 (지금 모양 기준) */
+  function partPicks(p) {
+    const out = {};
+    for (const st of P.states) for (const d of DIRS) {
+      const r = partFrames(p, st.id, d);
+      r.ids.forEach((id, k) => { out[`${st.id}|${d}|${k}`] = altFor(p, st.id, d, r, k) || id; });
+    }
+    return out;
+  }
+  const comboList = key => key.split('|').map(t => { const [part, v] = t.split(':'); return { part, v: +v }; }).filter(x => { const q = getPart(x.part); return q && q.variants.some(y => y.num === x.v); });
+  /** 영향을 볼 조합: 이 칸 버전들의 조건에 나오는 파츠 모양 조합 + ✓ 확인한(잠긴) 조합 */
+  function impactBefore(c) {
+    const p = c.p, ids = new Set();
+    const add = a => { if (!a) return; [a, ...(a.with || [])].forEach(x => { if (x.part !== p.id && getPart(x.part)) ids.add(x.part); }); (a.ex || []).forEach(add); };
+    PX.vers.slice(1).forEach(x => add(x.alt));
+    altsOf(activeV(p), c.sid, c.dir, c.fi).forEach(add);
+    const multi = [...ids].map(getPart).filter(q => q.variants.length > 1);
+    let lists = [[]];
+    for (const q of multi) { const nx = []; for (const l of lists) for (const x of q.variants) nx.push([...l, { part: q.id, v: x.num }]); lists = nx; if (lists.length > 64) { lists = lists.slice(0, 64); break; } }
+    const cands = new Map();
+    const curKey = comboKey(multi.map(q => ({ part: q.id, v: q.active })));
+    for (const l of lists) if (l.length) cands.set(comboKey(l), { list: l, locked: false, current: comboKey(l) === curKey });
+    for (const [k, r] of Object.entries(P.combos || {})) {
+      if (!r || r.s !== 'ok') continue;
+      const l = comboList(k);
+      if (!l.length) continue;
+      const kk = comboKey(l);
+      if (cands.has(kk)) cands.get(kk).locked = true; else cands.set(kk, { list: l, locked: true, current: false });
+    }
+    const out = [...cands.entries()].map(([key, x]) => ({ key, ...x, before: withShapes(x.list, () => partPicks(p)), thumbB: impThumb(x.list, c) }));
+    return { c, cands: out };
+  }
+  function impThumb(list, c) {
+    const cv = document.createElement('canvas');
+    withShapes(list, () => compose(c.sid, c.dir, c.fi, cv));
+    return cv;
+  }
+  function impactAfter(imp) {
+    const p = getPart(imp.c.p.id), out = [];
+    for (const x of imp.cands) {
+      const after = withShapes(x.list, () => partPicks(p));
+      const keys = Object.keys({ ...x.before, ...after }).filter(k => x.before[k] !== after[k]);
+      if (!keys.length) continue;
+      // 그 칸들이 2버전 때문에 바뀐 것인지 (1버전 자체를 고친 것이면 제외로 막을 수 없음)
+      const viaAlt = withShapes(x.list, () => keys.some(k => { const [sid, d, kk] = k.split('|'); const r = partFrames(p, sid, d); return r.ids[+kk] !== after[k]; }));
+      out.push({ ...x, keys, viaAlt, thumbA: impThumb(x.list, { ...imp.c, p }) });
+    }
+    return out;
+  }
+  const impDlg = $('#impDlg');
+  function askImpact(ch) {
+    return new Promise(res => {
+      const lockedN = ch.filter(x => x.locked).length;
+      $('#impInfo').innerHTML = `이 수정으로 <b>${ch.length}개 조합</b>의 그림이 바뀌어요${lockedN ? ` · 그중 <b class="bad">🔒 ✓ 확인한 조합 ${lockedN}개</b>` : ''}. 체크를 빼면 그 조합은 이 버전에서 <b>제외</b>하고 적용해요.`;
+      $('#impList').innerHTML = ch.map((x, i) => `<label class="imp-row${x.locked ? ' locked' : ''}">
+          <input type="checkbox" data-i="${i}"${x.locked && x.viaAlt ? '' : ' checked'}${x.viaAlt ? '' : ' disabled'}>
+          <span class="imp-name">${x.locked ? '🔒 ' : ''}${esc(comboName(x.key))}${x.current ? ' <small>(지금 조합)</small>' : ''}${x.viaAlt ? '' : ' <small class="muted">— 1버전 자체를 고쳐서 제외할 수 없어요</small>'}
+            <small class="muted">바뀌는 칸 ${x.keys.length}개</small></span>
+          <span class="imp-thumbs" data-t="${i}"></span></label>`).join('');
+      ch.forEach((x, i) => {
+        const box = $('#impList').querySelector(`[data-t="${i}"]`);
+        const mk = (cv, label) => { const w = document.createElement('span'); w.className = 'imp-th'; const z = Math.max(1, Math.floor(64 / Math.max(cv.width, cv.height))); const o = document.createElement('canvas'); o.width = cv.width * z; o.height = cv.height * z; const g = o.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(cv, 0, 0, o.width, o.height); w.appendChild(o); w.insertAdjacentHTML('beforeend', `<small>${label}</small>`); return w; };
+        box.appendChild(mk(x.thumbB, '전')); box.insertAdjacentHTML('beforeend', '<span class="imp-arrow">→</span>'); box.appendChild(mk(x.thumbA, '후'));
+      });
+      const done = v => { impDlg.close(); impDlg.onclick = null; res(v); };
+      impDlg.onclick = e => {
+        if (e.target.id === 'impCancel') done('cancel');
+        if (e.target.id === 'impApply') {
+          const ex = [...impDlg.querySelectorAll('input[data-i]')].filter(b => !b.checked && !b.disabled).map(b => ch[+b.dataset.i]);
+          done(ex.length ? { exclude: ex } : 'keep');
+        }
+      };
+      impDlg.oncancel = e => { e.preventDefault(); done('cancel'); };
+      impDlg.showModal();
+    });
+  }
+  /** 고른 조합들을 그 조합에서 조건이 맞는 버전들의 제외 목록에 넣음 */
+  function addComboExclusions(list) {
+    const p = PX.cell.p;
+    for (const x of list) {
+      const rest = x.list.filter(y => y.part !== p.id);
+      if (!rest.length) continue;
+      const exItem = { part: rest[0].part, v: rest[0].v, ...(rest.length > 1 ? { with: rest.slice(1).map(y => ({ ...y })) } : {}) };
+      for (const ver of PX.vers.slice(1)) {
+        const hit = withShapes(x.list, () => condOn(ver.alt) && (ver.alt.with || []).every(condOn));
+        if (hit && !(ver.alt.ex || []).some(e => exLabel(e) === exLabel(exItem))) ver.alt.ex = [...(ver.alt.ex || []), exItem];
+      }
+    }
+  }
+  function quietUndo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); changed(true); }
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
   const modeBar = $('.mode-bar');

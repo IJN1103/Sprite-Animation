@@ -606,3 +606,15 @@ body.mode-anim .layout { background: linear-gradient(#fff6, transparent 120px); 
 .cb-btns button.on.bad{background:#e04848;color:#fff;border-color:#e04848}
 .cb-side textarea{width:100%;resize:vertical;font:inherit}
 .w-chip{background:#e8f6ee;border-color:#9fd9b6}
+/* 적용 전 확인 */
+.imp-dlg{width:min(760px,95vw)}
+.imp-info{font-size:13px;margin:0 0 10px}
+.imp-info .bad{color:#d23a3a}
+.imp-list{display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto}
+.imp-row{display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--border);border-radius:10px;font-size:13px}
+.imp-row.locked{border-color:#e9a0a0;background:#fff6f6}
+.imp-name{flex:1;display:flex;flex-direction:column;gap:2px}
+.imp-thumbs{display:flex;align-items:center;gap:6px}
+.imp-th{display:flex;flex-direction:column;align-items:center;font-size:10px;color:var(--muted);line-height:1.2}
+.imp-th canvas{image-rendering:pixelated;background:repeating-conic-gradient(#eef2f8 0 25%,#fff 0 50%) 0 0/8px 8px;border-radius:4px}
+.imp-arrow{color:var(--muted)}

@@ -6,7 +6,7 @@
   <title>Sprite Parts Studio — 도트 파츠 합성 · 애니메이션 확인</title>
   <meta name="description" content="머리·얼굴·옷 등 도트 파츠를 방향별로 넣으면 자동으로 합성해 4방향 애니메이션을 확인하고 GIF로 내보내는 웹 도구">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=20261224e">
+  <link rel="stylesheet" href="css/style.css?v=20261224f">
 </head>
 <body class="mode-preview">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -172,6 +172,15 @@
     <div><b>이미지를 놓으면</b><span id="dropText">선택한 파츠에 파일 이름으로 자동 분류해 넣어요</span></div>
   </div>
 
+  <dialog id="impDlg" class="dlg wide imp-dlg" aria-labelledby="impTitle">
+    <div class="dlg-body">
+      <h2 id="impTitle">적용 전 확인 — 다른 조합도 바뀌어요</h2>
+      <p id="impInfo" class="imp-info"></p>
+      <div id="impList" class="imp-list"></div>
+      <div class="dlg-actions"><button type="button" id="impCancel">취소 (계속 편집)</button><button type="button" class="primary" id="impApply">적용</button></div>
+    </div>
+  </dialog>
+
   <dialog id="comboDlg" class="dlg wide cb-dlg" aria-labelledby="cbTitle">
     <div class="dlg-body">
       <div class="cb-head"><h2 id="cbTitle">🧩 조합표</h2><span id="cbProgress" class="cb-progress"></span><button type="button" id="cbClose" class="sm">닫기</button></div>
@@ -331,6 +340,8 @@
           <li>칸을 누르고 <kbd>1</kbd> 자연스러움 ✓ / <kbd>2</kbd> 어색함 ✗ / <kbd>0</kbd> 지우기, 메모도 남겨요. <kbd>N</kbd>은 다음 안 본 조합, 방향키로 칸 이동. 애니·방향(4방향 모두)·프레임을 바꿔 볼 수 있어요.</li>
           <li><b>조합 전용 버전</b> — 조합표에서 칸을 더블클릭한 뒤 도트 편집을 열면 <b>🧩 이 조합 전용 버전</b> 버튼이 생겨요. 그 조합(예: 옆머리 1번 + 뒷머리 2번)일 때만 쓰는 버전이라 다른 조합에는 영향이 없어요.
             직접 만들 때는 2버전 조건의 <b>그리고 이 파츠도 함께일 때</b>에 조건을 더하면 돼요.</li>
+          <li><b>적용 전 확인 · 잠금</b> — 도트 편집에서 적용할 때 <b>다른 조합</b>(특히 조합표에서 ✓ 표시한 조합)의 그림이 바뀌면, 바뀌는 조합을 전·후 그림으로 먼저 보여 줘요. ✓ 조합은 🔒 잠금으로 보고 기본으로 체크가 빠져 있어요.
+            체크를 뺀 조합은 그 버전의 제외 목록에 '조합'으로 들어가요. 1버전 그림 자체를 고친 경우는 모든 조합에 반영돼서 제외할 수 없어요.</li>
           <li><b>구체적인 조건 우선</b> — 한 칸에 버전이 여러 개고 조건이 동시에 맞으면, 목록 순서가 아니라 <b>더 구체적인 조건</b>이 이겨요: 조합 전용 &gt; 특정 모양 &gt; 모든 모양.</li>
           <li>칸을 더블클릭(또는 '이 조합으로 편집 화면 보기')하면 그 조합으로 모양을 바꾸고 창을 닫아요. 판정·메모는 프로젝트에 저장되고 공유 패키지에도 들어가요.</li>
         </ul>
@@ -460,10 +471,10 @@
   <input type="file" id="fileImages" accept="image/*" multiple hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/gif.js?v=20261224e"></script>
-  <script src="js/zip.js?v=20261224e"></script>
-  <script src="js/store.js?v=20261224e"></script>
-  <script src="js/sample.js?v=20261224e"></script>
-  <script src="js/app.js?v=20261224e"></script>
+  <script src="js/gif.js?v=20261224f"></script>
+  <script src="js/zip.js?v=20261224f"></script>
+  <script src="js/store.js?v=20261224f"></script>
+  <script src="js/sample.js?v=20261224f"></script>
+  <script src="js/app.js?v=20261224f"></script>
 </body>
 </html>
