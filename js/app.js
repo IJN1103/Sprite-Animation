@@ -247,7 +247,9 @@
     if (list && list.length) v.alts[sid][dir][i] = list; else delete v.alts[sid][dir][i];
   }
   // 조건 파츠가 이 방향에서 순서 예외로 옮겨졌고, 그 예외에서 이 파츠는 1버전을 쓰라고 정했으면 조건 무시
-  const altMet = (a, part, dir) => { const q = getPart(a.part); if (!(q && shown(q) && (!a.v || q.active === a.v))) return false;
+  // 제외(ex): 이 중 하나라도 최종본에 쓰이고 있으면 조건이 맞아도 이 버전은 안 씀
+  const exHit = a => (a.ex || []).some(x => { const q = getPart(x.part); return q && shown(q) && (!x.v || q.active === x.v); });
+  const altMet = (a, part, dir) => { const q = getPart(a.part); if (!(q && shown(q) && (!a.v || q.active === a.v)) || exHit(a)) return false;
     return !(part && dir && liveRules(q).some(r => ruleOn(q, r) && r.dirs.includes(dir) && r.alt && r.alt[part.id] === 'v1')); };
   /** 이 파츠의 r(partFrames 결과) k번 프레임에 쓸 2버전 그림 id (없으면 null) */
   function altFor(part, sid, dir, r, k) {
@@ -2935,7 +2937,7 @@
         conditional_versions: p.variants.flatMap(v => Object.entries(v.alts || {}).flatMap(([sid, ds]) => Object.entries(ds).flatMap(([d, fr]) => Object.entries(fr).map(([i, list]) => ({
           shape: v.num, animation: getState(sid) ? getState(sid).name : sid, direction: d, frame: +i + 1,
           versions: list.filter(a => getPart(a.part)).map((a, k) => ({ version: k + 2, image: imgPath[a.img] || null, when_used_with: getPart(a.part).name, when_shape: a.v || 'all',
-            sentence: `${p.name} 모양 ${v.num}의 ${getState(sid) ? getState(sid).name : sid} ${DIR_KO[d]} ${+i + 1}번 그림은 ${getPart(a.part).name}${a.v ? ' 모양 ' + a.v : ''}와(과) 함께 쓰일 때 ${k + 2}버전(${imgPath[a.img] || '?'})으로 바뀜` }))
+            sentence: `${p.name} 모양 ${v.num}의 ${getState(sid) ? getState(sid).name : sid} ${DIR_KO[d]} ${+i + 1}번 그림은 ${getPart(a.part).name}${a.v ? ' 모양 ' + a.v : ''}와(과) 함께 쓰일 때 ${k + 2}버전(${imgPath[a.img] || '?'})으로 바뀜${liveEx(a).length ? ` (단, ${liveEx(a).map(exLabel).join('·')}을(를) 쓸 때는 제외)` : ''}`, except_when_used: liveEx(a).map(x => ({ part: getPart(x.part).name, shape: x.v || 'all' })) }))
         }))))).filter(x => x.versions.length),
         layer_order_exceptions: liveRules(p).map(r => ({ shapes: r.v ? r.v : 'all', directions: r.dirs, position: r.pos, relative_to: absPos(r) ? null : getPart(r.target).name, use_version1_for: Object.keys(r.alt || {}).filter(k => r.alt[k] === 'v1' && getPart(k)).map(k => getPart(k).name), note: r.note || null, active_now: ruleOn(p, r), sentence: ruleText(p, r) })) });
     });
@@ -3255,7 +3257,7 @@
     for (const a of altsOf(activeV(p), sid, dir, fi)) {
       const ai = getImg(a.img) || await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = (P.images[a.img] || {}).data || ''; });
       if (!a.g) a.g = 'g_' + uid(); // 예전 버전엔 묶음 id가 없음
-      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0, g: a.g, anims: altAnimsWith(p, a.g, sid) }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
+      if (ai) PX.vers.push({ alt: { part: a.part, v: a.v || 0, ex: (a.ex || []).map(x => ({ ...x })), g: a.g, anims: altAnimsWith(p, a.g, sid) }, src: a.img, img: toData(ai), undo: [], redo: [], dirty: false });
     }
     PX.altsChanged = false;
     PX.oldGroups = PX.vers.slice(1).map(x => x.alt.g);
@@ -3336,7 +3338,9 @@
     if (PX.work.width !== PX.img.width || PX.work.height !== PX.img.height) { PX.work.width = PX.img.width; PX.work.height = PX.img.height; }
     if (!quiet) { pxVersUI(); pxRender(); pxPalettes(); }
   }
-  const altLabel = a => { const q = getPart(a.part); return q ? `${q.name}${a.v ? ' 모양 ' + a.v : ''}` : '조건 없음'; };
+  const exLabel = x => { const q = getPart(x.part); return q ? `${q.name}${x.v ? ' ' + x.v + '번' : '(모든 모양)'}` : ''; };
+  const liveEx = a => (a.ex || []).filter(x => getPart(x.part));
+  const altLabel = a => { const q = getPart(a.part); if (!q) return '조건 없음'; const ex = liveEx(a); return `${q.name}${a.v ? ' 모양 ' + a.v : ''}${ex.length ? ` (제외 ${ex.map(exLabel).join('·')})` : ''}`; };
   function pxVersUI() {
     const c = PX.cell, others = P.parts.filter(q => q !== c.p);
     const ver = PX.vers[PX.cur];
@@ -3348,6 +3352,12 @@
         <select id="pxAltPart" aria-label="함께 쓰는 파츠">${others.map(o => `<option value="${o.id}"${o.id === ver.alt.part ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="pxAltV" aria-label="모양">${[`<option value="0">모든 모양</option>`, ...(q ? q.variants : []).map(x => `<option value="${x.num}"${x.num === ver.alt.v ? ' selected' : ''}>모양 ${x.num}</option>`)].join('')}</select>
         <button type="button" class="sm danger" id="pxAltDel">이 버전 삭제</button>
+        <div class="pix-ex"><span>단, 이 파츠를 쓸 때는 제외 (1버전 사용):</span>
+          ${liveEx(ver.alt).map((x, k) => `<span class="hr-chip">${esc(exLabel(x))}<button type="button" data-exdel="${k}" aria-label="${esc(exLabel(x))} 제외 삭제">×</button></span>`).join('') || '<em>없음</em>'}
+          <select id="pxAltEx" aria-label="제외할 파츠·모양 추가"><option value="">+ 제외 추가</option>
+            ${P.parts.filter(o => o !== c.p).map(o => { const has = n => liveEx(ver.alt).some(x => x.part === o.id && (x.v || 0) === n);
+              return `<optgroup label="${esc(o.name)}">${has(0) ? '' : `<option value="${o.id}|0">${esc(o.name)} 모든 모양</option>`}${o.variants.filter(x => !has(x.num) && !(o.id === ver.alt.part && ver.alt.v && x.num === ver.alt.v)).map(x => `<option value="${o.id}|${x.num}">${esc(o.name)} ${x.num}번</option>`).join('')}</optgroup>`; }).join('')}
+          </select></div>
         <div class="pix-anims"><span>함께 적용할 애니:</span>
           <label class="check"><input type="checkbox" checked disabled> ${esc(c.st.name)} <small>(지금)</small></label>
           ${P.states.filter(x => x.id !== c.sid).map(x => `<label class="check" title="'${esc(x.name)}'에서 이 칸과 같은 그림을 쓰는 칸에도 이 버전을 걸어요"><input type="checkbox" name="pxAltAnim" value="${x.id}"${ver.alt.anims.has(x.id) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
@@ -3363,12 +3373,14 @@
       const c = PX.cell, q = P.parts.find(o => o !== c.p);
       PX.vers[PX.cur].img = PX.img;
       const src = PX.vers[PX.cur].img;
-      PX.vers.push({ alt: { part: q.id, v: 0, g: 'g_' + uid(), anims: new Set() }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
+      PX.vers.push({ alt: { part: q.id, v: 0, ex: [], g: 'g_' + uid(), anims: new Set() }, img: new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), undo: [], redo: [], dirty: true });
       PX.altsChanged = true; PX.dirty = true;
       pxUseVer(PX.vers.length - 1);
       toast('지금 그림을 복사해 새 버전을 만들었어요. 위에서 함께 쓰는 파츠를 고르고 그려 주세요', 4500);
       return;
     }
+    const xd = e.target.closest('[data-exdel]');
+    if (xd) { const ver = PX.vers[PX.cur]; ver.alt.ex = liveEx(ver.alt); ver.alt.ex.splice(+xd.dataset.exdel, 1); PX.altsChanged = true; PX.dirty = true; pxVersUI(); return; }
     if (e.target.closest('#pxAltDel')) {
       if (!confirm(`${PX.cur + 1}버전을 지울까요?`)) return;
       PX.vers.splice(PX.cur, 1); PX.altsChanged = true; PX.dirty = true;
@@ -3380,6 +3392,7 @@
     if (!ver.alt) return;
     if (e.target.id === 'pxAltPart') { ver.alt.part = e.target.value; ver.alt.v = 0; }
     if (e.target.id === 'pxAltV') { ver.alt.v = +e.target.value; }
+    if (e.target.id === 'pxAltEx') { if (!e.target.value) return; const [part, n] = e.target.value.split('|'); ver.alt.ex = [...liveEx(ver.alt), { part, v: +n }]; }
     if (e.target.name === 'pxAltAnim') { if (e.target.checked) ver.alt.anims.add(e.target.value); else ver.alt.anims.delete(e.target.value); }
     PX.altsChanged = true; PX.dirty = true;
     pxVersUI();
@@ -3656,7 +3669,7 @@
       if (PX.vers[0].dirty) rec = await pxMakeRec(0);
       for (let i = 1; i < PX.vers.length; i++) altRecs.push(PX.vers[i].dirty || !PX.vers[i].src ? await pxMakeRec(i) : null);
     } catch (e) { toast('이미지를 저장하지 못했어요'); return; }
-    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, g: x.alt.g }));
+    const altList = PX.vers.slice(1).map((x, i) => ({ img: altRecs[i] ? altRecs[i].id : x.src, part: x.alt.part, v: x.alt.v || 0, ex: liveEx(x.alt).map(y => ({ part: y.part, v: y.v || 0 })), g: x.alt.g }));
     const groups = PX.vers.slice(1).map(x => x.alt);
     const report = [];
     // 다른 애니에서 자동으로 걸린 사본(직접 다듬은 칸이 아님): 표시가 있거나, 이 칸의 예전 그림을 그대로 쓰는 것
