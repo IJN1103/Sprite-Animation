@@ -506,7 +506,7 @@
     const images = {};
     for (const id of used) if (P.images[id]) images[id] = P.images[id];
     return JSON.stringify({ app: 'sprite-parts-studio', version: 1, name: P.name, canvas: P.canvas, states: P.states,
-      parts: P.parts, folders: P.folders, settings: P.settings, images });
+      parts: P.parts, folders: P.folders, settings: P.settings, combos: P.combos || {}, images });
   }
   function load(json) {
     const d = typeof json === 'string' ? JSON.parse(json) : json;
@@ -3032,6 +3032,7 @@
         explain: '빈 왼쪽/오른쪽은 반대쪽을 좌우 반전, 통째로 빈 애니메이션(방향)은 아이들로 대체(설정에 따라, 일부 파츠만 비면 그 파츠는 기본 이미지), 애니메이션 1번 프레임은 기본(정지) 이미지(설정에 따라). 아래 parts의 frames는 이 규칙을 모두 적용한 "실제로 화면에 쓰이는" 결과예요.'
       },
       animations: animsOut, parts: partsOut,
+      combo_reviews: comboReviewsOut(),
       folders: P.folders.map(f => ({
         name: f.name, visible: f.visible !== false, members_front_to_back: P.parts.filter(p => p.folder === f.id).map(p => p.name),
         explain: '폴더 움직임: 그 애니메이션·방향·프레임에서 폴더 안 레이어 모두에 (x,y)를 더해요. 레이어 각자의 offset 위에 더해짐.',
@@ -3081,6 +3082,11 @@
       for (const { p, e } of exc) L.push(`- **${e.sentence}**${e.note ? ` — ${e.note}` : ''}${e.active_now ? '' : ' (지금 쓰는 모양이 아니라 현재 최종본에는 적용 안 됨)'}`);
       L.push('', '방향별 실제 레이어 순서 (앞 → 뒤):', '');
       for (const d of DIRS) L.push(`- ${DIR_KO[d]}: ${m.layer_order_by_direction[d].join(' > ')}`);
+      L.push('');
+    }
+    if (m.combo_reviews.length) {
+      L.push('## 조합 검수 결과 (조합표)', '');
+      for (const c of m.combo_reviews) L.push(`- ${c.status === 'ok' ? '✓ 자연스러움' : '✗ 어색함'}: ${c.combination}${c.note ? ` — ${c.note}` : ''}`);
       L.push('');
     }
     L.push('## 파츠 (위에서부터 앞 레이어)', '');
@@ -3780,6 +3786,174 @@
     toast(`${DIR_LABEL[dir]} ${fi + 1}번${c.st.still ? '' : ' 프레임'}에 적용했어요${nAlt ? ` · 버전 ${nAlt + 1}개 (${altList.map(a => '+' + altLabel(a)).join(', ')})` : ''}` +
       (rep2.length ? ` · 함께 적용: ${rep2.join(', ')}` : '') + (none.length ? ` — ${none.map(x => x.replace(/ 0칸$/, '')).join(', ')}에는 넣을 칸이 없어요(그 번호 프레임이 없거나 반전·아이들 대체 칸)` : '') + ' (Ctrl+Z로 되돌리기)', 6000);
   }
+
+
+  // ── 조합표: 파츠 모양 조합을 표로 펼쳐 검수 ────────────────
+  // P.combos[key] = { s: 'ok' | 'bad', note }  · key = 'partId:모양|partId:모양' (id 순 정렬)
+  const comboKey = list => list.filter(x => x.part).map(x => `${x.part}:${x.v}`).sort().join('|');
+  const comboName = key => key.split('|').map(t => { const [id, v] = t.split(':'); const q = getPart(id); return q ? `${q.name} ${v}번` : null; }).filter(Boolean).join(' + ');
+  function comboReviewsOut() {
+    return Object.entries(P.combos || {}).filter(([k, c]) => c && (c.s || c.note) && k.split('|').every(t => getPart(t.split(':')[0])))
+      .map(([k, c]) => ({ combination: comboName(k), status: c.s || null, note: c.note || null }));
+  }
+  const comboDlg = $('#comboDlg');
+  const CB = { row: null, col: null, page: '', pageV: 0, dir: 'down', sid: 'base', fi: 0, sel: null };
+  const multiParts = () => P.parts.filter(p => p.variants.length > 1);
+  /** 모양을 잠시 바꿔서 합성 (끝나면 원래대로) */
+  function withShapes(list, fn) {
+    const keep = list.map(x => { const q = getPart(x.part); const a = q.active; q.active = x.v; return [q, a]; });
+    try { return fn(); } finally { keep.forEach(([q, a]) => { q.active = a; }); }
+  }
+  const cbCanvas = document.createElement('canvas');
+  function cbThumb(list, dirs, size) {
+    const out = document.createElement('canvas');
+    const { w, h } = P.canvas, z = Math.max(1, Math.floor(size / Math.max(w, h)));
+    out.width = w * z * dirs.length + (dirs.length - 1) * 4; out.height = h * z;
+    const g = out.getContext('2d'); g.imageSmoothingEnabled = false;
+    withShapes(list, () => dirs.forEach((d, i) => { compose(CB.sid, d, CB.fi, cbCanvas); g.drawImage(cbCanvas, i * (w * z + 4), 0, w * z, h * z); }));
+    return out;
+  }
+  function openCombo() {
+    const mp = multiParts();
+    if (mp.length < 2) { toast('모양이 2개 이상인 파츠가 2개 이상 있어야 조합표를 쓸 수 있어요'); return; }
+    if (!getPart(CB.row) || getPart(CB.row).variants.length < 2) CB.row = mp[0].id;
+    if (!getPart(CB.col) || getPart(CB.col).variants.length < 2 || CB.col === CB.row) CB.col = mp.find(p => p.id !== CB.row).id;
+    if (CB.page && !getPart(CB.page)) CB.page = '';
+    if (!getState(CB.sid)) CB.sid = 'base';
+    CB.sid = ui.stateId; CB.fi = 0;
+    comboDlg.showModal();
+    cbControls(); cbRender();
+  }
+  function cbControls() {
+    const mp = multiParts(), opt = (id, ex) => mp.filter(p => !ex.includes(p.id)).map(p => `<option value="${p.id}"${p.id === id ? ' selected' : ''}>${esc(p.name)} (${p.variants.length})</option>`).join('');
+    $('#cbRow').innerHTML = opt(CB.row, [CB.col]);
+    $('#cbCol').innerHTML = opt(CB.col, [CB.row]);
+    $('#cbPage').innerHTML = `<option value="">없음 (지금 모양 그대로)</option>` + opt(CB.page, [CB.row, CB.col]);
+    const pg = getPart(CB.page);
+    if (pg && !pg.variants.some(x => x.num === CB.pageV)) CB.pageV = pg.variants[0].num;
+    $('#cbPageV').innerHTML = pg ? pg.variants.map(x => `<button type="button" data-pv="${x.num}" class="${x.num === CB.pageV ? 'on' : ''}">${x.num}번</button>`).join('') : '';
+    $('#cbSid').innerHTML = P.states.map(s => `<option value="${s.id}"${s.id === CB.sid ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    $('#cbDir').value = CB.dir;
+    const n = Math.max(1, ...DIRS.map(d => frameCount(CB.sid, d)));
+    CB.fi = Math.min(CB.fi, n - 1);
+    $('#cbFrame').innerHTML = [...Array(n).keys()].map(i => `<option value="${i}"${i === CB.fi ? ' selected' : ''}>${i + 1}번</option>`).join('');
+    $('#cbFrame').disabled = n < 2;
+  }
+  const cbList = (rv, cv) => [{ part: CB.row, v: rv }, { part: CB.col, v: cv }, ...(CB.page ? [{ part: CB.page, v: CB.pageV }] : [])];
+  function cbRender() {
+    const R = getPart(CB.row), C = getPart(CB.col), dirs = CB.dir === 'all' ? DIRS : [CB.dir];
+    const size = dirs.length > 1 ? 40 : 72;
+    const tbl = document.createElement('table'); tbl.className = 'cb-grid';
+    let html = `<thead><tr><th class="cb-corner">${esc(R.name)} ↓ · ${esc(C.name)} →</th>${C.variants.map(x => `<th>${esc(C.name)} ${x.num}</th>`).join('')}</tr></thead><tbody>`;
+    let tot = 0, ok = 0, bad = 0;
+    for (const r of R.variants) {
+      html += `<tr><th>${esc(R.name)} ${r.num}</th>`;
+      for (const c of C.variants) {
+        const key = comboKey(cbList(r.num, c.num)), st = (P.combos || {})[key] || {};
+        tot++; if (st.s === 'ok') ok++; if (st.s === 'bad') bad++;
+        const sel = CB.sel === key;
+        html += `<td><button type="button" class="cb-cell ${st.s || 'none'}${sel ? ' sel' : ''}" data-k="${key}" data-r="${r.num}" data-c="${c.num}" title="${esc(comboName(key))}${st.note ? ' — ' + esc(st.note) : ''}">
+          <span class="cb-img"></span><span class="cb-mark">${st.s === 'ok' ? '✓' : st.s === 'bad' ? '✗' : '?'}</span>${st.note ? '<span class="cb-note">📝</span>' : ''}</button></td>`;
+      }
+      html += '</tr>';
+    }
+    tbl.innerHTML = html + '</tbody>';
+    // 썸네일 그리기
+    tbl.querySelectorAll('.cb-cell').forEach(b => b.querySelector('.cb-img').appendChild(cbThumb(cbList(+b.dataset.r, +b.dataset.c), dirs, size)));
+    const wrap = $('#cbGrid'); wrap.innerHTML = ''; wrap.appendChild(tbl);
+    const all = Object.values(P.combos || {}).filter(x => x && x.s);
+    $('#cbProgress').innerHTML = `이 표: <b>${tot}</b>개 중 <b>${ok + bad}</b>개 확인 · <span class="ok">✓ ${ok}</span> · <span class="bad">✗ ${bad}</span> · 안 봄 ${tot - ok - bad}<small> (전체 기록: ✓ ${all.filter(x => x.s === 'ok').length} · ✗ ${all.filter(x => x.s === 'bad').length})</small>`;
+    cbSide();
+  }
+  function cbSide() {
+    const side = $('#cbSide');
+    if (!CB.sel) { side.innerHTML = '<p class="muted">칸을 누르면 여기서 크게 보고 판정할 수 있어요.<br><kbd>1</kbd> 자연스러움 · <kbd>2</kbd> 어색함 · <kbd>0</kbd> 지우기 · 방향키로 칸 이동 · <kbd>N</kbd> 다음 안 본 조합<br>더블클릭하면 그 조합으로 편집 화면에 보여 줘요.</p>'; return; }
+    const list = CB.sel.split('|').map(t => { const [part, v] = t.split(':'); return { part, v: +v }; });
+    const st = (P.combos || {})[CB.sel] || {};
+    side.innerHTML = `<b class="cb-title">${esc(comboName(CB.sel))}</b><div class="cb-big"></div>
+      <div class="cb-btns"><button type="button" data-cs="ok" class="${st.s === 'ok' ? 'on ok' : ''}">✓ 자연스러움 <kbd>1</kbd></button><button type="button" data-cs="bad" class="${st.s === 'bad' ? 'on bad' : ''}">✗ 어색함 <kbd>2</kbd></button><button type="button" data-cs="">지우기 <kbd>0</kbd></button></div>
+      <textarea id="cbNote" rows="3" maxlength="200" placeholder="메모 (어디가 어색한지 등)">${esc(st.note || '')}</textarea>
+      <button type="button" class="primary sm" id="cbShow" title="이 조합으로 모양을 바꾸고 창을 닫아요 (도트 편집 등으로 고칠 때)">이 조합으로 편집 화면 보기</button>`;
+    side.querySelector('.cb-big').appendChild(cbThumb(list, DIRS, 112));
+  }
+  function cbSet(s) {
+    if (!CB.sel) return;
+    P.combos = P.combos || {};
+    const cur = P.combos[CB.sel] || {};
+    const next = { ...cur, s: s || undefined };
+    if (!next.s && !next.note) delete P.combos[CB.sel]; else P.combos[CB.sel] = next;
+    scheduleSave(); cbRender();
+  }
+  function cbMove(dr, dc) {
+    const cells = [...comboDlg.querySelectorAll('.cb-cell')];
+    const C = getPart(CB.col).variants.length, i = Math.max(0, cells.findIndex(b => b.dataset.k === CB.sel));
+    const r = Math.floor(i / C), c = i % C, R = cells.length / C;
+    const j = ((r + dr + R) % R) * C + ((c + dc + C) % C);
+    CB.sel = cells[j].dataset.k; cbRender(); cbFocus();
+  }
+  const cbFocus = () => { const b = comboDlg.querySelector('.cb-cell.sel'); if (b) b.focus({ preventScroll: false }); };
+  function cbNext() {
+    const cells = [...comboDlg.querySelectorAll('.cb-cell')], i = cells.findIndex(b => b.dataset.k === CB.sel);
+    const order = [...cells.slice(i + 1), ...cells.slice(0, i + 1)];
+    const nx = order.find(b => b.classList.contains('none'));
+    if (!nx) { toast('이 표는 모두 확인했어요'); return; }
+    CB.sel = nx.dataset.k; cbRender(); cbFocus();
+  }
+  function cbShow(key) {
+    const list = key.split('|').map(t => { const [part, v] = t.split(':'); return { part, v: +v }; });
+    mutate(() => { list.forEach(x => { const q = getPart(x.part); if (q && q.variants.some(y => y.num === x.v)) q.active = x.v; }); });
+    ui.stateId = CB.sid; comboDlg.close(); renderStates(); renderEditor();
+    toast(`${comboName(key)} 조합으로 바꿨어요 (Ctrl+Z로 원래 모양으로)`, 4000);
+  }
+  $('#btnCombo').addEventListener('click', openCombo);
+  comboDlg.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'cbRow') CB.row = t.value;
+    else if (t.id === 'cbCol') CB.col = t.value;
+    else if (t.id === 'cbPage') CB.page = t.value;
+    else if (t.id === 'cbSid') { CB.sid = t.value; CB.fi = 0; }
+    else if (t.id === 'cbDir') CB.dir = t.value;
+    else if (t.id === 'cbFrame') CB.fi = +t.value;
+    else return;
+    cbControls(); cbRender();
+  });
+  comboDlg.addEventListener('input', e => {
+    if (e.target.id !== 'cbNote' || !CB.sel) return;
+    P.combos = P.combos || {};
+    const cur = P.combos[CB.sel] || {}, note = e.target.value.trim();
+    const next = { ...cur, note: note || undefined };
+    if (!next.s && !next.note) delete P.combos[CB.sel]; else P.combos[CB.sel] = next;
+    scheduleSave();
+    const b = comboDlg.querySelector('.cb-cell.sel'); if (b && !b.querySelector('.cb-note') && note) b.insertAdjacentHTML('beforeend', '<span class="cb-note">📝</span>');
+  });
+  let cbLast = {};
+  comboDlg.addEventListener('click', e => {
+    const t = e.target;
+    const pv = t.closest('[data-pv]'); if (pv) { CB.pageV = +pv.dataset.pv; cbControls(); cbRender(); return; }
+    const cell = t.closest('.cb-cell');
+    if (cell) {
+      const now = Date.now();
+      if (cbLast.k === cell.dataset.k && now - cbLast.t < 400) { cbShow(cell.dataset.k); return; }
+      cbLast = { k: cell.dataset.k, t: now };
+      CB.sel = cell.dataset.k; cbRender(); cbFocus(); return;
+    }
+    const cs = t.closest('[data-cs]'); if (cs) { cbSet(cs.dataset.cs); cbFocus(); return; }
+    if (t.id === 'cbShow' && CB.sel) { cbShow(CB.sel); return; }
+    if (t.id === 'cbNextBtn') { cbNext(); return; }
+    if (t.id === 'cbSwap') { [CB.row, CB.col] = [CB.col, CB.row]; cbControls(); cbRender(); return; }
+    if (t.id === 'cbClose') comboDlg.close();
+  });
+  comboDlg.addEventListener('keydown', e => {
+    if (e.target.matches('textarea, input, select')) return;
+    const k = e.key;
+    if (k === '1') { cbSet('ok'); cbFocus(); }
+    else if (k === '2') { cbSet('bad'); cbFocus(); }
+    else if (k === '0' || k === 'Delete') { cbSet(''); cbFocus(); }
+    else if (k === 'n' || k === 'N' || e.code === 'KeyN') cbNext();
+    else if (k.startsWith('Arrow') && CB.sel) cbMove(k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0, k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
 
   // ── 작업 화면(탭): 미리보기 / 애니메이션 ───────────────
   const modeBar = $('.mode-bar');
