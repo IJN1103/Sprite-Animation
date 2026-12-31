@@ -3134,6 +3134,29 @@
   });
   $('#shName').addEventListener('input', () => { $('#shLink').value = shareLink(); });
   $('#shZip').addEventListener('click', downloadShare);
+  // 화샤드에 보내기: 공유 패키지(ZIP)를 화샤드 서버로 보내고, 돌려받은 미리 보기 주소를 연다
+  const SWS_URL = ''; // 화샤드에서 알려 주는 받는 주소
+  async function sendToSws() {
+    if (!SWS_URL) return toast('화샤드 받는 주소가 아직 없어요');
+    let key = localStorage.getItem('sws-send-key') || '';
+    if (!key) { key = (prompt('화샤드에서 받은 보내기 열쇠를 넣어 주세요') || '').trim(); if (!key) return; }
+    const btn = $('#shSend');
+    btn.disabled = true;
+    try {
+      toast('화샤드로 보내는 중…', 30000);
+      const { files } = await buildSharePackage();
+      const res = await fetch(SWS_URL, { method: 'POST', headers: { 'content-type': 'application/zip', 'x-dot-key': key },
+        body: new Blob([ZipMaker.makeZip(files)], { type: 'application/zip' }) });
+      const r = await res.json().catch(() => ({}));
+      if (res.status === 401) { localStorage.removeItem('sws-send-key'); throw new Error('열쇠가 맞지 않아요'); }
+      if (!res.ok || !r.ok) throw new Error(r.msg || `서버 응답 ${res.status}`);
+      localStorage.setItem('sws-send-key', key); // 열쇠는 이 브라우저에만 저장
+      toast('보냈어요. 화샤드 미리 보기에서 확인해 주세요', 6000);
+      if (/^https:\/\//.test(r.url || '')) window.open(r.url, '_blank', 'noopener');
+    } catch (err) { console.error(err); toast('보내지 못했어요: ' + err.message, 6000); }
+    finally { btn.disabled = false; }
+  }
+  $('#shSend').addEventListener('click', sendToSws);
   $('#shCopy').addEventListener('click', async () => {
     $('#shLink').select();
     try { await navigator.clipboard.writeText($('#shLink').value); toast('링크를 복사했어요'); }
